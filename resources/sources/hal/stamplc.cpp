@@ -29,6 +29,11 @@ extern "C" {
 #define STAMPLC_IOEXP_RST 3
 #endif
 
+// GPIO38 = interruptor de alimentación del LED RGB (Stamp-S3A), activo en alto
+#ifndef STAMPLC_RGB_PWR
+#define STAMPLC_RGB_PWR 38
+#endif
+
 namespace {
 // --- AW9523B (entradas optoacopladas y relés) ---
 constexpr uint8_t REG_INPUT_P0    = 0x00;
@@ -46,6 +51,8 @@ constexpr uint8_t GCR_P0_PUSHPULL = 0x10;
 
 // --- PI4IOE5V6408 (botones, LED RGB, retroiluminación) ---
 constexpr uint8_t PI_REG_IO_DIR   = 0x03;  // 1 = salida
+constexpr uint8_t PI_REG_OUTPUT   = 0x05;
+constexpr uint8_t PI_REG_HIGH_Z   = 0x07;  // 1 = alta impedancia
 constexpr uint8_t PI_REG_PULL_EN  = 0x0B;  // 1 = pull activado
 constexpr uint8_t PI_REG_PULL_SEL = 0x0D;  // 1 = pull-up
 constexpr uint8_t PI_REG_INPUT    = 0x0F;
@@ -53,9 +60,16 @@ constexpr uint8_t PI_REG_INPUT    = 0x0F;
 // Botones: P2 = A, P1 = B, P0 = C (activos en bajo, sin pull-up externo)
 constexpr uint8_t BUTTON_MASK     = 0x07;
 
+// LED RGB: P6 = rojo, P5 = verde, P4 = azul (activos en bajo: 0 = encendido)
+constexpr uint8_t LED_R_BIT       = 6;
+constexpr uint8_t LED_G_BIT       = 5;
+constexpr uint8_t LED_B_BIT       = 4;
+constexpr uint8_t LED_MASK        = 0x70;
+
 bool g_aw9523_ok = false;
 bool g_pi4ioe_ok = false;
 uint8_t g_out_p0_cache = 0x00;
+uint8_t g_pi_out_cache = 0x00;  // copia del registro de salida del PI4IOE5V6408
 
 bool i2cWriteReg(uint8_t addr, uint8_t reg, uint8_t val) {
   Wire.beginTransmission(addr);
@@ -94,6 +108,51 @@ bool piClearBits(uint8_t reg, uint8_t mask) {
   if (!i2cReadReg(STAMPLC_PI4IOE_ADDR, reg, val)) return false;
   return i2cWriteReg(STAMPLC_PI4IOE_ADDR, reg, static_cast<uint8_t>(val & ~mask));
 }
+
+bool plcOutput(int byte_idx, int bit_idx) {
+  return bool_output[byte_idx][bit_idx] != nullptr && *bool_output[byte_idx][bit_idx];
+}
+
+void updateRelays() {
+  uint8_t next_p0 = 0x00;
+  for (int relay = 0; relay < 4; ++relay) {
+    if (plcOutput(0, relay)) {
+      next_p0 |= static_cast<uint8_t>(1U << relay);
+    }
+  }
+
+  if (next_p0 == g_out_p0_cache) return;
+  if (!g_aw9523_ok) {
+    Wire.begin(STAMPLC_I2C_SDA, STAMPLC_I2C_SCL);
+    g_aw9523_ok = awWriteReg(REG_CONFIG_P0, static_cast<uint8_t>(~RELAY_MASK_P0));
+  }
+
+  if (awWriteReg(REG_OUTPUT_P0, next_p0)) {
+    g_out_p0_cache = next_p0;
+    g_aw9523_ok = true;
+  } else {
+    g_aw9523_ok = false;
+    Serial.println("[HAL:StamPLC] Fallo de escritura I2C en REG_OUTPUT_P0");
+  }
+}
+
+void updateLed() {
+  if (!g_pi4ioe_ok) return;
+
+  // Partimos de todos los colores apagados (bits a 1) y bajamos los encendidos
+  uint8_t next = static_cast<uint8_t>(g_pi_out_cache | LED_MASK);
+  if (plcOutput(0, 4)) next &= static_cast<uint8_t>(~(1U << LED_R_BIT));  // %QX0.4 rojo
+  if (plcOutput(0, 5)) next &= static_cast<uint8_t>(~(1U << LED_G_BIT));  // %QX0.5 verde
+  if (plcOutput(0, 6)) next &= static_cast<uint8_t>(~(1U << LED_B_BIT));  // %QX0.6 azul
+
+  if (next == g_pi_out_cache) return;
+  if (i2cWriteReg(STAMPLC_PI4IOE_ADDR, PI_REG_OUTPUT, next)) {
+    g_pi_out_cache = next;
+  } else {
+    g_pi4ioe_ok = false;
+    Serial.println("[HAL:StamPLC] Fallo de escritura I2C en LED RGB");
+  }
+}
 } // namespace
 
 uint8_t pinMask_DIN[1]  = {0};
@@ -107,6 +166,10 @@ void hardwareInit() {
   // Liberar el reset de los expansores I2C antes de hablar con ellos
   pinMode(STAMPLC_IOEXP_RST, OUTPUT);
   digitalWrite(STAMPLC_IOEXP_RST, HIGH);
+
+  // Alimentar el LED RGB
+  pinMode(STAMPLC_RGB_PWR, OUTPUT);
+  digitalWrite(STAMPLC_RGB_PWR, HIGH);
   delay(10);
 
   Wire.begin(STAMPLC_I2C_SDA, STAMPLC_I2C_SCL);
@@ -126,11 +189,17 @@ void hardwareInit() {
     Serial.println("[HAL:StamPLC] Error inicializando AW9523B en 0x59");
   }
 
-  // --- PI4IOE5V6408: botones como entradas con pull-up interno ---
+  // --- PI4IOE5V6408 ---
   bool pi_ok = true;
-  pi_ok &= piClearBits(PI_REG_IO_DIR, BUTTON_MASK);   // P0..P2 = entradas
-  pi_ok &= piSetBits(PI_REG_PULL_SEL, BUTTON_MASK);   // pull-up
-  pi_ok &= piSetBits(PI_REG_PULL_EN, BUTTON_MASK);    // activar pull
+  // Botones: entradas con pull-up interno
+  pi_ok &= piClearBits(PI_REG_IO_DIR, BUTTON_MASK);
+  pi_ok &= piSetBits(PI_REG_PULL_SEL, BUTTON_MASK);
+  pi_ok &= piSetBits(PI_REG_PULL_EN, BUTTON_MASK);
+  // LED: primero apagado (1), luego quitar alta impedancia y pasar a salida
+  pi_ok &= piSetBits(PI_REG_OUTPUT, LED_MASK);
+  pi_ok &= piClearBits(PI_REG_HIGH_Z, LED_MASK);
+  pi_ok &= piSetBits(PI_REG_IO_DIR, LED_MASK);
+  pi_ok &= i2cReadReg(STAMPLC_PI4IOE_ADDR, PI_REG_OUTPUT, g_pi_out_cache);
 
   g_pi4ioe_ok = pi_ok;
   if (!g_pi4ioe_ok) {
@@ -183,24 +252,6 @@ void updateInputBuffers() {
 }
 
 void updateOutputBuffers() {
-  uint8_t next_p0 = 0x00;
-  for (int relay = 0; relay < 4; ++relay) {
-    if (bool_output[0][relay] != nullptr && *bool_output[0][relay]) {
-      next_p0 |= static_cast<uint8_t>(1U << relay);
-    }
-  }
-
-  if (next_p0 == g_out_p0_cache) return;
-  if (!g_aw9523_ok) {
-    Wire.begin(STAMPLC_I2C_SDA, STAMPLC_I2C_SCL);
-    g_aw9523_ok = awWriteReg(REG_CONFIG_P0, static_cast<uint8_t>(~RELAY_MASK_P0));
-  }
-
-  if (awWriteReg(REG_OUTPUT_P0, next_p0)) {
-    g_out_p0_cache = next_p0;
-    g_aw9523_ok = true;
-  } else {
-    g_aw9523_ok = false;
-    Serial.println("[HAL:StamPLC] Fallo de escritura I2C en REG_OUTPUT_P0");
-  }
+  updateRelays();
+  updateLed();
 }
