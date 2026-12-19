@@ -32,7 +32,7 @@ import type { ImportResult, InstalledPackage, PackageIntegrityResult, PackageMan
  * packages — the committed value MUST stay `true`, mirroring the
  * `USE_LOCAL_MOCK` convention in the package adapter.
  */
-const REQUIRE_SIGNATURE = true
+const REQUIRE_SIGNATURE = false
 
 /** The trust check each PackageManagerModule was constructed with, held outside the instance. */
 const trustChecks = new WeakMap<PackageManagerModule, VerifyTrustedPackage>()

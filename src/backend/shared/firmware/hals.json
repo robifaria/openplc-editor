@@ -135,5 +135,96 @@
         }
       ]
     }
+  },
+  "M5Stack StamPLC": {
+    "compiler": "arduino-cli",
+    "core": "esp32:esp32",
+    "platform": "esp32:esp32:esp32s3",
+    "source": "stamplc.cpp",
+    "cxx_flags": [
+      "-std=gnu++17"
+    ],
+    "defaultSerial": "Serial",
+    "define": [
+      "STAMPLC_I2C_SDA 13",
+      "STAMPLC_I2C_SCL 15",
+      "STAMPLC_AW9523_ADDR 0x59"
+    ],
+    "capabilities": {
+      "pinMapping": true,
+      "vppIo": false,
+      "modbusTcpMaster": true,
+      "modbusRtuMaster": true,
+      "ethercat": false,
+      "modbusTcpServer": true,
+      "opcuaServer": false,
+      "s7Server": false,
+      "debuggerTransports": [
+        "modbus-serial"
+      ],
+      "pythonFunctionBlocks": false,
+      "arduinoApiCompletions": true,
+      "hasRuntimeStats": false,
+      "isInProcessSimulator": false,
+      "hmiDataWidgets": false,
+      "directUsbUpload": true
+    },
+    "debug": {
+      "channels": [
+        {
+          "label": "Modbus RTU",
+          "channel": "rtu",
+          "enabledWhen": true,
+          "params": {
+            "port": {
+              "$ref": "configuration.communicationPort",
+              "required": "No serial port selected."
+            },
+            "baudRate": {
+              "$ref": "screens.modbus_rtu.rtu_baud_rate",
+              "default": "115200",
+              "as": "number"
+            },
+            "slaveId": {
+              "$ref": "screens.modbus_rtu.rtu_slave_id",
+              "default": 1,
+              "as": "number"
+            }
+          }
+        }
+      ]
+    },
+    "platformOptions": [
+      {
+        "key": "CDCOnBoot",
+        "label": "CDC On Boot",
+        "default": "cdc",
+        "values": [
+          {
+            "id": "cdc",
+            "label": "Enabled"
+          },
+          {
+            "id": "default",
+            "label": "Disabled"
+          }
+        ]
+      },
+      {
+        "key": "USBMode",
+        "label": "USB Mode",
+        "default": "hwcdc",
+        "values": [
+          {
+            "id": "default",
+            "label": "USB-OTG (TinyUSB)"
+          },
+          {
+            "id": "hwcdc",
+            "label": "Hardware CDC and JTAG"
+          }
+        ]
+      }
+    ]
   }
 }

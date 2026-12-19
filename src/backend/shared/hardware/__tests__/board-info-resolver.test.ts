@@ -116,6 +116,7 @@ describe('BoardInfoResolver', () => {
             define: 'BOARD_ESP32',
             extra_libraries: ['SomeLib'],
             max_data_size: 8192,
+            defaultSerial: 'USBSerial',
           }),
         },
         makePackageManager([], {}),
@@ -130,6 +131,7 @@ describe('BoardInfoResolver', () => {
       expect(info.define).toBe('BOARD_ESP32')
       expect(info.extraArduinoLibraries).toEqual(['SomeLib'])
       expect(info.maxDataSize).toBe(8192)
+      expect(info.defaultSerial).toBe('USBSerial')
     })
 
     it('omits compilerFlags entirely when no flag arrays exist', () => {

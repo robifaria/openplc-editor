@@ -202,7 +202,7 @@ describe('CompilerModule', () => {
       ]
       // Only cpu is overridden — upload_speed should use its default.
       expect(CompilerModule.applyPlatformOptions('arduino:avr:nano', multiOpt, { cpu: 'atmega328old' })).toBe(
-        'arduino:avr:nano:cpu=atmega328old:upload_speed=115200',
+        'arduino:avr:nano:cpu=atmega328old,upload_speed=115200',
       )
     })
 
@@ -215,7 +215,7 @@ describe('CompilerModule', () => {
         { key: 'c', label: 'C', default: 'c1', values: [{ id: 'c1', label: 'c1' }] },
       ]
       expect(CompilerModule.applyPlatformOptions('foo:bar:baz', ordered, { c: 'cX', a: 'aY' })).toBe(
-        'foo:bar:baz:a=aY:b=b1:c=cX',
+        'foo:bar:baz:a=aY,b=b1,c=cX',
       )
     })
   })

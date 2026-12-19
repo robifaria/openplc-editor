@@ -416,7 +416,7 @@ class CompilerModule {
       const chosen = selected?.[opt.key] ?? opt.default
       segments.push(`${opt.key}=${chosen}`)
     }
-    return `${platform}:${segments.join(':')}`
+    return `${platform}:${segments.join(',')}`
   }
 
   // Pure parser for `arduino-cli compile --show-properties=expanded` stdout.

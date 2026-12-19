@@ -66,6 +66,9 @@ export interface HalsBoardEntry {
   define?: string | string[]
   extra_libraries?: string[]
   max_data_size?: number
+  /** Default serial port name for debugger / fallback UART (e.g. "USBSerial"). */
+  defaultSerial?: string
+  platformOptions?: PlatformOption[]
   /** Per-board capability overrides — same merge semantics as the
    *  VPP-side `device.capabilities` field.  Resolved by
    *  `resolveTargetCapabilities` on top of the compiler preset. */
@@ -313,6 +316,8 @@ export class BoardInfoResolver {
     if (entry.define) info.define = entry.define
     if (entry.extra_libraries) info.extraArduinoLibraries = entry.extra_libraries
     if (entry.max_data_size !== undefined) info.maxDataSize = entry.max_data_size
+    if (entry.defaultSerial) info.defaultSerial = entry.defaultSerial
+    if (entry.platformOptions) info.platformOptions = entry.platformOptions
     if (entry.capabilities) info.capabilities = entry.capabilities
     if (entry.debug) info.debug = entry.debug
     return info
