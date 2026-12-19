@@ -224,6 +224,36 @@
             "label": "Hardware CDC and JTAG"
           }
         ]
+      },
+      {
+        "key": "FlashSize",
+        "label": "Flash Size",
+        "default": "8M",
+        "values": [
+          {
+            "id": "4M",
+            "label": "4MB (32Mb)"
+          },
+          {
+            "id": "8M",
+            "label": "8MB (64Mb)"
+          }
+        ]
+      },
+      {
+        "key": "PartitionScheme",
+        "label": "Partition Scheme",
+        "default": "default_8MB",
+        "values": [
+          {
+            "id": "default",
+            "label": "Default 4MB with spiffs"
+          },
+          {
+            "id": "default_8MB",
+            "label": "8M with spiffs (3MB APP/1.5MB SPIFFS)"
+          }
+        ]
       }
     ]
   }
