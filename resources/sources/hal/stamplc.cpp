@@ -20,12 +20,17 @@ extern "C" {
 #define STAMPLC_AW9523_ADDR 0x59
 #endif
 
+#ifndef STAMPLC_PI4IOE_ADDR
+#define STAMPLC_PI4IOE_ADDR 0x43
+#endif
+
 // G3 = RST compartido del AW9523B y del PI4IOE5V6408 (activo en bajo)
 #ifndef STAMPLC_IOEXP_RST
 #define STAMPLC_IOEXP_RST 3
 #endif
 
 namespace {
+// --- AW9523B (entradas optoacopladas y relés) ---
 constexpr uint8_t REG_INPUT_P0    = 0x00;
 constexpr uint8_t REG_INPUT_P1    = 0x01;
 constexpr uint8_t REG_OUTPUT_P0   = 0x02;
@@ -39,23 +44,55 @@ constexpr uint8_t REG_LEDMODE_P1  = 0x13;
 constexpr uint8_t RELAY_MASK_P0   = 0x0F;
 constexpr uint8_t GCR_P0_PUSHPULL = 0x10;
 
+// --- PI4IOE5V6408 (botones, LED RGB, retroiluminación) ---
+constexpr uint8_t PI_REG_IO_DIR   = 0x03;  // 1 = salida
+constexpr uint8_t PI_REG_PULL_EN  = 0x0B;  // 1 = pull activado
+constexpr uint8_t PI_REG_PULL_SEL = 0x0D;  // 1 = pull-up
+constexpr uint8_t PI_REG_INPUT    = 0x0F;
+
+// Botones: P2 = A, P1 = B, P0 = C (activos en bajo, sin pull-up externo)
+constexpr uint8_t BUTTON_MASK     = 0x07;
+
 bool g_aw9523_ok = false;
+bool g_pi4ioe_ok = false;
 uint8_t g_out_p0_cache = 0x00;
 
-bool awWriteReg(uint8_t reg, uint8_t val) {
-  Wire.beginTransmission(STAMPLC_AW9523_ADDR);
+bool i2cWriteReg(uint8_t addr, uint8_t reg, uint8_t val) {
+  Wire.beginTransmission(addr);
   Wire.write(reg);
   Wire.write(val);
   return Wire.endTransmission(true) == 0;
 }
 
-bool awReadReg(uint8_t reg, uint8_t &out) {
-  Wire.beginTransmission(STAMPLC_AW9523_ADDR);
+bool i2cReadReg(uint8_t addr, uint8_t reg, uint8_t &out) {
+  Wire.beginTransmission(addr);
   Wire.write(reg);
   if (Wire.endTransmission(false) != 0) return false;
-  if (Wire.requestFrom(static_cast<int>(STAMPLC_AW9523_ADDR), 1) != 1) return false;
+  if (Wire.requestFrom(static_cast<int>(addr), 1) != 1) return false;
   out = static_cast<uint8_t>(Wire.read());
   return true;
+}
+
+bool awWriteReg(uint8_t reg, uint8_t val) {
+  return i2cWriteReg(STAMPLC_AW9523_ADDR, reg, val);
+}
+
+bool awReadReg(uint8_t reg, uint8_t &out) {
+  return i2cReadReg(STAMPLC_AW9523_ADDR, reg, out);
+}
+
+// Activa bits en un registro del PI4IOE5V6408 sin tocar los demás
+bool piSetBits(uint8_t reg, uint8_t mask) {
+  uint8_t val = 0;
+  if (!i2cReadReg(STAMPLC_PI4IOE_ADDR, reg, val)) return false;
+  return i2cWriteReg(STAMPLC_PI4IOE_ADDR, reg, static_cast<uint8_t>(val | mask));
+}
+
+// Desactiva bits en un registro del PI4IOE5V6408 sin tocar los demás
+bool piClearBits(uint8_t reg, uint8_t mask) {
+  uint8_t val = 0;
+  if (!i2cReadReg(STAMPLC_PI4IOE_ADDR, reg, val)) return false;
+  return i2cWriteReg(STAMPLC_PI4IOE_ADDR, reg, static_cast<uint8_t>(val & ~mask));
 }
 } // namespace
 
@@ -74,6 +111,7 @@ void hardwareInit() {
 
   Wire.begin(STAMPLC_I2C_SDA, STAMPLC_I2C_SCL);
 
+  // --- AW9523B ---
   bool ok = true;
   ok &= awWriteReg(REG_LEDMODE_P0, 0xFF);
   ok &= awWriteReg(REG_LEDMODE_P1, 0xFF);
@@ -87,6 +125,17 @@ void hardwareInit() {
   if (!g_aw9523_ok) {
     Serial.println("[HAL:StamPLC] Error inicializando AW9523B en 0x59");
   }
+
+  // --- PI4IOE5V6408: botones como entradas con pull-up interno ---
+  bool pi_ok = true;
+  pi_ok &= piClearBits(PI_REG_IO_DIR, BUTTON_MASK);   // P0..P2 = entradas
+  pi_ok &= piSetBits(PI_REG_PULL_SEL, BUTTON_MASK);   // pull-up
+  pi_ok &= piSetBits(PI_REG_PULL_EN, BUTTON_MASK);    // activar pull
+
+  g_pi4ioe_ok = pi_ok;
+  if (!g_pi4ioe_ok) {
+    Serial.println("[HAL:StamPLC] Error inicializando PI4IOE5V6408 en 0x43");
+  }
 }
 
 uint8_t set_hardware_pwm(uint8_t, float, float) {
@@ -94,24 +143,41 @@ uint8_t set_hardware_pwm(uint8_t, float, float) {
 }
 
 void updateInputBuffers() {
-  if (!g_aw9523_ok) return;
-
-  uint8_t raw_p0 = 0;
-  uint8_t raw_p1 = 0;
-  if (!awReadReg(REG_INPUT_P0, raw_p0) || !awReadReg(REG_INPUT_P1, raw_p1)) {
-    g_aw9523_ok = false;
-    Serial.println("[HAL:StamPLC] Fallo de lectura I2C en entradas");
-    return;
+  // --- Entradas optoacopladas (AW9523B) ---
+  if (g_aw9523_ok) {
+    uint8_t raw_p0 = 0;
+    uint8_t raw_p1 = 0;
+    if (!awReadReg(REG_INPUT_P0, raw_p0) || !awReadReg(REG_INPUT_P1, raw_p1)) {
+      g_aw9523_ok = false;
+      Serial.println("[HAL:StamPLC] Fallo de lectura I2C en entradas");
+    } else {
+      // IN1..IN4 = P0_4..P0_7 -> %IX0.0..%IX0.3
+      // IN5..IN8 = P1_4..P1_7 -> %IX0.4..%IX0.7
+      for (int i = 0; i < 4; ++i) {
+        if (bool_input[0][i] != nullptr) {
+          *bool_input[0][i] = ((raw_p0 >> (4 + i)) & 0x01) ? 1 : 0;
+        }
+        if (bool_input[0][4 + i] != nullptr) {
+          *bool_input[0][4 + i] = ((raw_p1 >> (4 + i)) & 0x01) ? 1 : 0;
+        }
+      }
+    }
   }
 
-  // IN1..IN4 = P0_4..P0_7 -> %IX0.0..%IX0.3
-  // IN5..IN8 = P1_4..P1_7 -> %IX0.4..%IX0.7
-  for (int i = 0; i < 4; ++i) {
-    if (bool_input[0][i] != nullptr) {
-      *bool_input[0][i] = ((raw_p0 >> (4 + i)) & 0x01) ? 1 : 0;
-    }
-    if (bool_input[0][4 + i] != nullptr) {
-      *bool_input[0][4 + i] = ((raw_p1 >> (4 + i)) & 0x01) ? 1 : 0;
+  // --- Botones (PI4IOE5V6408), activos en bajo -> 1 = pulsado ---
+  if (g_pi4ioe_ok) {
+    uint8_t raw = 0;
+    if (!i2cReadReg(STAMPLC_PI4IOE_ADDR, PI_REG_INPUT, raw)) {
+      g_pi4ioe_ok = false;
+      Serial.println("[HAL:StamPLC] Fallo de lectura I2C en botones");
+    } else {
+      // A = P2 -> %IX1.0, B = P1 -> %IX1.1, C = P0 -> %IX1.2
+      const uint8_t bits[3] = {2, 1, 0};
+      for (int i = 0; i < 3; ++i) {
+        if (bool_input[1][i] != nullptr) {
+          *bool_input[1][i] = ((raw >> bits[i]) & 0x01) ? 0 : 1;
+        }
+      }
     }
   }
 }
