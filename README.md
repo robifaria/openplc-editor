@@ -1,3 +1,5 @@
+> **This fork adds support for the M5Stack StamPLC.** See [STAMPLC.md](STAMPLC.md) for the I/O mapping, setup and status.
+
 # Open PLC Editor - IDE
 
 ![GitHub stars](https://img.shields.io/github/stars/Autonomy-Logic/openplc-editor?color=fa6470)
