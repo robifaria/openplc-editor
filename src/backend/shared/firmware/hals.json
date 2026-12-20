@@ -258,6 +258,13 @@
     ],
     "networkInterfaces": [
       "Wi-Fi"
-    ]
+    ],
+    "serialPorts": [
+      "Serial",
+      "Serial1"
+    ],
+    "rs485FixedPins": {
+      "Serial1": "46"
+    }
   }
 }

@@ -65,6 +65,8 @@ const BoardInfoSchema = z.object({
   defaultSerial: z.string().optional(),
   platformOptions: z.custom<PlatformOption[]>().optional(),
   networkInterfaces: z.array(z.string()).optional(),
+  serialPorts: z.array(z.string()).optional(),
+  rs485FixedPins: z.record(z.string(), z.string()).optional(),
 })
 
 type BoardInfo = z.infer<typeof BoardInfoSchema>
@@ -165,6 +167,10 @@ type AvailableBoards = Map<
     platformOptions?: PlatformOption[]
     /** TCP carriers the board can bring up (hals.json `networkInterfaces`). */
     networkInterfaces?: string[]
+    /** Hardware UARTs (hals.json `serialPorts`). */
+    serialPorts?: string[]
+    /** RS-485 enable pin fixed per UART (hals.json `rs485FixedPins`). */
+    rs485FixedPins?: Record<string, string>
     /** Default serial port name for the debugger (hals.json `defaultSerial`). */
     defaultSerial?: string
     /** Manifest-declared capability overrides (e.g. a runtime-v4 GPIO board

@@ -71,6 +71,10 @@ export interface HalsBoardEntry {
   platformOptions?: PlatformOption[]
   /** TCP carriers a hals.json board can bring up (e.g. ["Wi-Fi"]). */
   networkInterfaces?: string[]
+  /** Hardware UARTs a hals.json board exposes (e.g. ["Serial", "Serial1"]). */
+  serialPorts?: string[]
+  /** RS-485 enable pin fixed per UART (e.g. { Serial1: "46" }). */
+  rs485FixedPins?: Record<string, string>
   /** Per-board capability overrides — same merge semantics as the
    *  VPP-side `device.capabilities` field.  Resolved by
    *  `resolveTargetCapabilities` on top of the compiler preset. */
@@ -321,6 +325,11 @@ export class BoardInfoResolver {
     if (entry.defaultSerial) info.defaultSerial = entry.defaultSerial
     if (entry.platformOptions) info.platformOptions = entry.platformOptions
     if (entry.networkInterfaces) info.networkInterfaces = entry.networkInterfaces
+    if (entry.serialPorts) info.serialPorts = entry.serialPorts
+    if (entry.rs485FixedPins) {
+      info.rs485FixedPins = entry.rs485FixedPins
+      info.perUartAware = true
+    }
     if (entry.capabilities) info.capabilities = entry.capabilities
     if (entry.debug) info.debug = entry.debug
     return info

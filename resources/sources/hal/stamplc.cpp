@@ -508,6 +508,10 @@ void hardwareInit() {
   // Primero la pantalla: su reset (G3) reinicia tambien los expansores
   displayInit();
 
+  // RS485 (conector PWR-485): RX G39, TX G0. La direccion (G46) la maneja el firmware
+  // con MBSERIAL_TXPIN. Se fija aqui porque el firmware abre Serial1 sin indicar pines.
+  Serial1.setPins(39, 0);
+
   // Liberar el reset de los expansores I2C antes de hablar con ellos
   pinMode(STAMPLC_IOEXP_RST, OUTPUT);
   digitalWrite(STAMPLC_IOEXP_RST, HIGH);

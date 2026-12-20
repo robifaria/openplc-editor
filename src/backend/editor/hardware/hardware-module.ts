@@ -284,6 +284,8 @@ class HardwareModule {
           ...(boardData.defaultSerial ? { defaultSerial: boardData.defaultSerial } : {}),
           ...(boardData.platformOptions ? { platformOptions: boardData.platformOptions } : {}),
           ...(boardData.networkInterfaces ? { networkInterfaces: boardData.networkInterfaces } : {}),
+          ...(boardData.serialPorts ? { serialPorts: boardData.serialPorts } : {}),
+          ...(boardData.rs485FixedPins ? { rs485FixedPins: boardData.rs485FixedPins } : {}),
         })
       })
     }
