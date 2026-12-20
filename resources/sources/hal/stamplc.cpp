@@ -153,6 +153,49 @@ void updateLed() {
     Serial.println("[HAL:StamPLC] Fallo de escritura I2C en LED RGB");
   }
 }
+// --- Sensores: LM75B (temperatura de la placa) e INA226 (tension/corriente) ---
+constexpr uint8_t LM75_ADDR        = 0x48;
+constexpr uint8_t LM75_REG_TEMP    = 0x00;  // 11 bits en complemento a dos, 0,125 C
+constexpr uint8_t INA226_ADDR      = 0x40;
+constexpr uint8_t INA_REG_SHUNT    = 0x01;  // 2,5 uV/LSB -> con shunt de 10 mOhm = 0,25 mA/LSB
+constexpr uint8_t INA_REG_BUS      = 0x02;  // 1,25 mV/LSB (SYS_VIN)
+constexpr uint32_t SENSOR_PERIOD_MS = 500;  // no hace falta leerlos en cada ciclo
+
+bool g_sensors_read_once = false;
+uint32_t g_last_sensor_ms = 0;
+int16_t g_temp_dc = 0;   // decimas de grado C
+uint16_t g_vin_mv = 0;   // mV
+int16_t g_cur_ma = 0;    // mA, salida del conector IO (getIoSocketOutputCurrent en M5StamPLC)
+
+bool i2cReadWord(uint8_t addr, uint8_t reg, uint16_t &out) {
+  Wire.beginTransmission(addr);
+  Wire.write(reg);
+  if (Wire.endTransmission(false) != 0) return false;
+  if (Wire.requestFrom(static_cast<int>(addr), 2) != 2) return false;
+  const uint8_t msb = static_cast<uint8_t>(Wire.read());
+  const uint8_t lsb = static_cast<uint8_t>(Wire.read());
+  out = static_cast<uint16_t>((static_cast<uint16_t>(msb) << 8) | lsb);
+  return true;
+}
+
+void readSensors() {
+  const uint32_t now = millis();
+  if (g_sensors_read_once && (now - g_last_sensor_ms) < SENSOR_PERIOD_MS) return;
+  g_sensors_read_once = true;
+  g_last_sensor_ms = now;
+
+  uint16_t raw = 0;
+  if (i2cReadWord(LM75_ADDR, LM75_REG_TEMP, raw)) {
+    const int16_t t11 = static_cast<int16_t>(raw) >> 5;     // pasos de 0,125 C
+    g_temp_dc = static_cast<int16_t>((t11 * 5) / 4);        // -> decimas de grado C
+  }
+  if (i2cReadWord(INA226_ADDR, INA_REG_BUS, raw)) {
+    g_vin_mv = static_cast<uint16_t>((static_cast<uint32_t>(raw) * 125U) / 100U);
+  }
+  if (i2cReadWord(INA226_ADDR, INA_REG_SHUNT, raw)) {
+    g_cur_ma = static_cast<int16_t>(static_cast<int16_t>(raw) / 4);
+  }
+}
 } // namespace
 
 uint8_t pinMask_DIN[1]  = {0};
@@ -249,6 +292,12 @@ void updateInputBuffers() {
       }
     }
   }
+
+  // --- Sensores (cada 500 ms): %IW0 temp (0,1 C), %IW1 VIN (mV), %IW2 corriente de salida del conector IO (mA) ---
+  readSensors();
+  if (int_input[0] != nullptr) *int_input[0] = static_cast<IEC_UINT>(g_temp_dc);
+  if (int_input[1] != nullptr) *int_input[1] = g_vin_mv;
+  if (int_input[2] != nullptr) *int_input[2] = static_cast<IEC_UINT>(g_cur_ma);
 }
 
 void updateOutputBuffers() {
