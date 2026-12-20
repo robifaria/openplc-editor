@@ -197,13 +197,37 @@ constexpr uint8_t RX8130_ADDR      = 0x32;
 constexpr uint8_t RX8130_REG_SEC   = 0x10;  // 0x10..0x16: seg, min, hora, dia semana, dia, mes, anio (BCD)
 constexpr uint8_t RX8130_REG_FLAG  = 0x1D;
 constexpr uint8_t RX8130_FLAG_VLF  = 0x02;  // 1 = hora perdida (tension baja); se borra al grabar la hora
+constexpr uint8_t RX8130_FLAG_VBLF = 0x80;  // 1 = bateria de respaldo baja (VBAT < 2,4 V), solo con VDD
+constexpr uint8_t RX8130_REG_CTRL1 = 0x1F;
+constexpr uint8_t RX8130_CTRL1_CHGEN = 0x20;  // carga de la celda de respaldo
+constexpr uint8_t RX8130_CTRL1_INIEN = 0x10;  // conmutacion a la celda de respaldo
 
 bool g_rtc_ok = false;       // %IX1.3
+bool g_rtc_bat_low = false;  // %IX1.4: bateria de respaldo baja (VBLF)
 uint16_t g_rtc_hhmm = 0;     // %IW3: hora*100 + minuto
 uint16_t g_rtc_wday = 0;     // %IW4: 1 = lunes ... 7 = domingo
 
 uint8_t bcdToBin(uint8_t v) { return static_cast<uint8_t>((v >> 4) * 10 + (v & 0x0F)); }
 uint8_t binToBcd(uint8_t v) { return static_cast<uint8_t>(((v / 10) << 4) | (v % 10)); }
+
+// Como la libreria oficial (M5Unified, RX8130_Class::begin): INIEN siempre y CHGEN porque
+// la StamPLC lleva una celda de respaldo recargable a traves de 1 kOhm. Los demas bits no se
+// tocan. Se borra VBLF para que el chip lo vuelva a evaluar en este arranque.
+void rtcInit() {
+  uint8_t ctrl1 = 0;
+  if (!i2cReadReg(RX8130_ADDR, RX8130_REG_CTRL1, ctrl1)) {
+    Serial.println("[HAL:StamPLC] RTC RX8130CE no responde en 0x32");
+    return;
+  }
+  const uint8_t want = static_cast<uint8_t>(ctrl1 | RX8130_CTRL1_INIEN | RX8130_CTRL1_CHGEN);
+  if (want != ctrl1) i2cWriteReg(RX8130_ADDR, RX8130_REG_CTRL1, want);
+
+  uint8_t flag = 0;
+  if (i2cReadReg(RX8130_ADDR, RX8130_REG_FLAG, flag) && (flag & RX8130_FLAG_VBLF)) {
+    // Escribir 0 borra el flag; escribir 1 en los demas no tiene efecto
+    i2cWriteReg(RX8130_ADDR, RX8130_REG_FLAG, static_cast<uint8_t>(flag & ~RX8130_FLAG_VBLF));
+  }
+}
 
 void readRtc() {
   uint8_t flag = 0;
@@ -211,6 +235,7 @@ void readRtc() {
     g_rtc_ok = false;
     return;
   }
+  g_rtc_bat_low = (flag & RX8130_FLAG_VBLF) != 0;
 
   Wire.beginTransmission(RX8130_ADDR);
   Wire.write(RX8130_REG_SEC);
@@ -539,6 +564,8 @@ void hardwareInit() {
 
   Wire.begin(STAMPLC_I2C_SDA, STAMPLC_I2C_SCL);
 
+  rtcInit();
+
   // --- AW9523B ---
   bool ok = true;
   ok &= awWriteReg(REG_LEDMODE_P0, 0xFF);
@@ -629,6 +656,8 @@ void updateInputBuffers() {
   if (int_input[2] != nullptr) *int_input[2] = static_cast<IEC_UINT>(g_cur_ma);
   // --- RTC: %IX1.3 hora valida, %IW3 HHMM, %IW4 dia de la semana (1 = lunes ... 7 = domingo) ---
   if (bool_input[1][3] != nullptr) *bool_input[1][3] = g_rtc_ok ? 1 : 0;
+  // %IX1.4: bateria de respaldo del RTC baja
+  if (bool_input[1][4] != nullptr) *bool_input[1][4] = g_rtc_bat_low ? 1 : 0;
   if (int_input[3] != nullptr) *int_input[3] = g_rtc_hhmm;
   if (int_input[4] != nullptr) *int_input[4] = g_rtc_wday;
   // --- Wi-Fi: %IW5 senal en dBm, entero con signo (0 = sin conexion) ---

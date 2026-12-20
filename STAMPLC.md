@@ -20,7 +20,7 @@ This fork of [OpenPLC Editor](https://github.com/Autonomy-Logic/openplc-editor) 
 | Modbus TCP server over Wi-Fi (read and write) | ✅ tested |
 | Board sensors: temperature, supply voltage, IO socket current | ✅ tested |
 | Wi-Fi signal strength (dBm) as an analog input | ✅ tested |
-| RTC: read the time, set it over Modbus | ✅ tested |
+| RTC: read the time, set it over Modbus, backup battery low flag | ✅ tested |
 | Status display (time, Wi-Fi, IP, inputs, relays, sensors) | ✅ tested |
 | Display on/off from the program or Modbus | ✅ tested |
 | Modbus RTU server over RS485 (PWR-485), together with Modbus TCP | ✅ tested |
@@ -81,12 +81,19 @@ below −85 the link becomes unreliable.
 | RTC valid | `%IX1.3` | 1 = the RTC has a valid time. 0 if it was never set or lost the time |
 | Time | `%IW3` | `HHMM` as a number (`UINT`): 1205 = 12:05 |
 | Weekday | `%IW4` | 1 = Monday … 7 = Sunday |
+| Backup battery low | `%IX1.4` | 1 = backup cell below about 2.4 V (see below) |
 | Set time, high word | `%QW0` | See [Setting the RTC](#setting-the-rtc) |
 | Set time, low word | `%QW1` | |
 
 When RTC valid is 0, ignore `%IW3` and `%IW4`. The RTC keeps running from its backup
-battery when the board is unplugged. The HAL does not change the RTC's backup or charging
-configuration.
+battery when the board is unplugged.
+
+The backup is a rechargeable cell fed through 1 kΩ. At start-up the HAL sets INIEN and CHGEN
+in the RTC (register 1Fh), as M5Stack's M5Unified library does for this board, so the cell
+is charged while the board is powered. If the cell ever runs flat and the RTC loses these
+settings, the next start-up turns charging back on.
+`%IX1.4` comes from the RTC's VBLF flag: it is only checked while the board is powered, and
+the HAL clears it at every start-up so the RTC tests the cell again.
 
 The buttons have a 100 nF filter capacitor on the board. For counters or toggle logic,
 add a short `TON` (30–50 ms) in the program as debounce.
@@ -115,7 +122,7 @@ add a short `TON` (30–50 ms) in the program as debounce.
    | Pin | Type | Address |
    |---|---|---|
    | 0 … 7 | Digital Input | `%IX0.0` … `%IX0.7` |
-   | 20 … 23 | Digital Input | `%IX1.0` … `%IX1.3` |
+   | 20 … 24 | Digital Input | `%IX1.0` … `%IX1.4` |
    | 10 … 13 | Digital Output | `%QX0.0` … `%QX0.3` |
    | 14 … 17 | Digital Output | `%QX0.4` … `%QX0.7` |
    | 30 … 35 | Analog Input | `%IW0` … `%IW5` |
@@ -165,7 +172,7 @@ The StamPLC has no Ethernet of its own and the ESP32-S3 only supports **2.4 GHz*
 | Coils (FC 01 / 05) | 0 – 3 | Relays 1–4 |
 | Coils (FC 01 / 05) | 4 – 6 | LED red, green, blue |
 | Coils (FC 01 / 05) | 7 | Display off (1 = off) |
-| Discrete inputs (FC 02) | 11 | RTC valid |
+| Discrete inputs (FC 02) | 11 – 12 | RTC valid, RTC backup battery low |
 | Input registers (FC 04) | 0 – 2 | Temperature, supply voltage, IO socket current |
 | Input registers (FC 04) | 3 – 4 | RTC time (`HHMM`), weekday (1 = Monday … 7 = Sunday) |
 | Input registers (FC 04) | 5 | Wi-Fi signal in dBm, signed (see below) |
@@ -281,7 +288,7 @@ kept high). The backlight is P7 of the PI4IOE5V6408 (active low).
 | File | Purpose |
 |---|---|
 | `src/backend/shared/firmware/hals.json` | Board entry `M5Stack StamPLC` (core `esp32:esp32`, FQBN options `CDCOnBoot=cdc`, `USBMode=hwcdc`, `FlashSize=8M`, `PartitionScheme=default_8MB`); UARTs `Serial` and `Serial1`, RS485 enable pin `Serial1: 46` |
-| `resources/sources/hal/stamplc.cpp` | Hardware layer over I2C: AW9523B (inputs, relays), PI4IOE5V6408 (buttons, RGB LED), LM75B and INA226 (sensors), RX8130CE (RTC), ST7789V2 status display (M5GFX); RS485 pins of `Serial1` |
+| `resources/sources/hal/stamplc.cpp` | Hardware layer over I2C: AW9523B (inputs, relays), PI4IOE5V6408 (buttons, RGB LED), LM75B and INA226 (sensors), RX8130CE (RTC and backup charging), ST7789V2 status display (M5GFX); RS485 pins of `Serial1` |
 | `src/backend/shared/packages/arduino-dependencies.ts` | Adds `M5GFX@0.3.1` to the libraries the editor installs at startup |
 | `tools/stamplc/set_rtc_time.py` | Sets the RTC from a computer over Modbus TCP |
 | `src/backend/shared/hardware/board-info-resolver.ts` | Passes `defaultSerial`, `platformOptions`, `networkInterfaces`, `serialPorts` and `rs485FixedPins` from `hals.json` boards to the build |
