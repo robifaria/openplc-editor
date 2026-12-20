@@ -1,6 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #include <stdint.h>
 #include <Wire.h>
+#include <WiFi.h>
+#include <M5GFX.h>
+#include <lgfx/v1/panel/Panel_ST7789.hpp>
 #include "Arduino.h"
 #include "defines.h"
 
@@ -297,6 +300,201 @@ void readSensors() {
   }
   readRtc();
 }
+
+// --- Pantalla ST7789V2 1,14" 135x240 (M5GFX): pantalla de estado ---
+// SPI: SCK G7, MOSI G8, DC G6, CS G12, RST G3 (compartido con los expansores).
+// La microSD comparte el bus SPI (CS G10). Retroiluminacion: P7 del PI4IOE5V6408, activa en bajo.
+constexpr uint8_t BACKLIGHT_MASK      = 0x80;  // P7
+constexpr int     SD_CS_PIN           = 10;
+constexpr uint32_t DISPLAY_PERIOD_MS  = 500;
+
+constexpr uint16_t COL_BLACK  = 0x0000;
+constexpr uint16_t COL_WHITE  = 0xFFFF;
+constexpr uint16_t COL_GREY   = 0x7BEF;
+constexpr uint16_t COL_HEADER = 0x10A2;
+constexpr uint16_t COL_GREEN  = 0x07E0;
+constexpr uint16_t COL_RED    = 0xF800;
+constexpr uint16_t COL_ORANGE = 0xFD20;
+
+volatile uint8_t g_in_bits = 0;  // IN1..IN8 (bit 0 = IN1), para la pantalla
+
+class StamPlcDisplay : public lgfx::LGFX_Device {
+  lgfx::Panel_ST7789 _panel;
+  lgfx::Bus_SPI _bus;
+
+ public:
+  StamPlcDisplay() {
+    {
+      auto cfg = _bus.config();
+      cfg.spi_host   = SPI2_HOST;
+      cfg.spi_mode   = 0;
+      cfg.freq_write = 40000000;
+      cfg.freq_read  = 16000000;
+      cfg.spi_3wire  = true;
+      cfg.use_lock   = true;
+      cfg.pin_sclk   = 7;
+      cfg.pin_mosi   = 8;
+      cfg.pin_miso   = 9;
+      cfg.pin_dc     = 6;
+      _bus.config(cfg);
+      _panel.setBus(&_bus);
+    }
+    {
+      auto cfg = _panel.config();
+      cfg.pin_cs          = 12;
+      cfg.pin_rst         = 3;   // tambien reinicia los expansores: init antes que ellos
+      cfg.pin_busy        = -1;
+      cfg.panel_width     = 135;
+      cfg.panel_height    = 240;
+      cfg.offset_x        = 52;
+      cfg.offset_y        = 40;
+      cfg.offset_rotation = 1;
+      cfg.readable        = true;
+      cfg.invert          = true;
+      cfg.rgb_order       = false;
+      cfg.dlen_16bit      = false;
+      cfg.bus_shared      = true;
+      _panel.config(cfg);
+    }
+    setPanel(&_panel);
+  }
+};
+
+StamPlcDisplay g_display;
+M5Canvas *g_canvas = nullptr;
+bool g_display_ok = false;
+
+void drawStatus(LovyanGFX &g) {
+  static const char *const kDays[8] = {"---", "Lun", "Mar", "Mie", "Jue", "Vie", "Sab", "Dom"};
+  const int w = g.width();
+  char buf[32];
+
+  g.fillScreen(COL_BLACK);
+  g.setFont(&lgfx::fonts::Font2);
+  g.setTextSize(1);
+
+  // Cabecera: nombre, hora del RTC y estado del Wi-Fi
+  g.fillRect(0, 0, w, 20, COL_HEADER);
+  g.setTextColor(COL_WHITE, COL_HEADER);
+  g.setTextDatum(lgfx::textdatum_t::middle_left);
+  g.drawString("StamPLC", 4, 10);
+
+  if (g_rtc_ok) {
+    const unsigned wd = g_rtc_wday <= 7 ? g_rtc_wday : 0;
+    snprintf(buf, sizeof(buf), "%02u:%02u %s", g_rtc_hhmm / 100, g_rtc_hhmm % 100, kDays[wd]);
+  } else {
+    snprintf(buf, sizeof(buf), "--:--");
+  }
+  g.setTextDatum(lgfx::textdatum_t::middle_center);
+  g.drawString(buf, w / 2 + 6, 10);
+
+  const bool connected = WiFi.status() == WL_CONNECTED;
+  const bool wifi_off  = WiFi.getMode() == WIFI_MODE_NULL;
+  const uint16_t dot   = connected ? COL_GREEN : (wifi_off ? COL_GREY : COL_ORANGE);
+  g.setTextDatum(lgfx::textdatum_t::middle_right);
+  g.drawString("Wi-Fi", w - 18, 10);
+  g.fillCircle(w - 9, 10, 5, dot);
+
+  // IP
+  g.setTextColor(COL_WHITE, COL_BLACK);
+  g.setTextDatum(lgfx::textdatum_t::middle_left);
+  if (connected) {
+    g.drawString(WiFi.localIP().toString().c_str(), 4, 31);
+  } else {
+    g.drawString(wifi_off ? "Sin red" : "Conectando...", 4, 31);
+  }
+
+  // Entradas (verde) y reles (rojo)
+  const uint8_t in_bits  = g_in_bits;
+  const uint8_t out_bits = g_out_p0_cache;
+  g.setTextColor(COL_GREY);
+  g.drawString("IN", 4, 58);
+  g.drawString("OUT", 4, 86);
+  g.setTextDatum(lgfx::textdatum_t::middle_center);
+  for (int i = 0; i < 8; ++i) {
+    const int cx = 50 + i * 24;
+    if ((in_bits >> i) & 0x01) {
+      g.fillCircle(cx, 58, 10, COL_GREEN);
+      g.setTextColor(COL_BLACK);
+    } else {
+      g.drawCircle(cx, 58, 10, COL_GREY);
+      g.setTextColor(COL_GREY);
+    }
+    g.drawNumber(i + 1, cx, 58);
+  }
+  for (int i = 0; i < 4; ++i) {
+    const int cx = 50 + i * 24;
+    if ((out_bits >> i) & 0x01) {
+      g.fillCircle(cx, 86, 10, COL_RED);
+      g.setTextColor(COL_WHITE);
+    } else {
+      g.drawCircle(cx, 86, 10, COL_GREY);
+      g.setTextColor(COL_GREY);
+    }
+    g.drawNumber(i + 1, cx, 86);
+  }
+
+  // Sensores: temperatura, tension de alimentacion, corriente del conector IO
+  g.setTextColor(COL_WHITE, COL_BLACK);
+  g.setTextDatum(lgfx::textdatum_t::middle_left);
+  const int t = g_temp_dc;
+  const int ta = t < 0 ? -t : t;
+  snprintf(buf, sizeof(buf), "%s%d.%d", t < 0 ? "-" : "", ta / 10, ta % 10);
+  const int tw = g.textWidth(buf);
+  g.drawString(buf, 4, 118);
+  g.drawCircle(4 + tw + 4, 113, 2, COL_WHITE);  // signo de grado
+  g.drawString("C", 4 + tw + 8, 118);
+
+  snprintf(buf, sizeof(buf), "%u.%u V", g_vin_mv / 1000, (g_vin_mv % 1000) / 100);
+  g.drawString(buf, 92, 118);
+
+  snprintf(buf, sizeof(buf), "%d mA", static_cast<int>(g_cur_ma));
+  g.drawString(buf, 170, 118);
+}
+
+void displayTask(void *) {
+  for (;;) {
+    if (g_canvas != nullptr) {
+      drawStatus(*g_canvas);
+      g_canvas->pushSprite(0, 0);
+    } else {
+      drawStatus(g_display);
+    }
+    vTaskDelay(pdMS_TO_TICKS(DISPLAY_PERIOD_MS));
+  }
+}
+
+// Se llama al principio de hardwareInit(): el reset de la pantalla (G3) reinicia tambien
+// el AW9523B y el PI4IOE5V6408, que se configuran despues.
+void displayInit() {
+  pinMode(SD_CS_PIN, OUTPUT);
+  digitalWrite(SD_CS_PIN, HIGH);  // microSD desactivada: comparte el bus SPI
+
+  g_display_ok = g_display.init();
+  if (!g_display_ok) {
+    Serial.println("[HAL:StamPLC] Error inicializando la pantalla");
+    return;
+  }
+  if (g_display.width() < g_display.height()) g_display.setRotation(1);
+  g_display.fillScreen(COL_BLACK);
+  Serial.printf("[HAL:StamPLC] Pantalla %dx%d\n", g_display.width(), g_display.height());
+
+  g_canvas = new M5Canvas(&g_display);
+  g_canvas->setPsram(false);
+  g_canvas->setColorDepth(16);
+  if (g_canvas->createSprite(g_display.width(), g_display.height()) == nullptr) {
+    delete g_canvas;
+    g_canvas = nullptr;  // sin memoria para el buffer: se dibuja directo (con parpadeo)
+    Serial.println("[HAL:StamPLC] Pantalla sin buffer");
+  }
+}
+
+// Se llama al final de hardwareInit(), con la retroiluminacion ya encendida.
+void displayStartTask() {
+  if (!g_display_ok) return;
+  // Nucleo 0, prioridad baja: no interfiere con el ciclo del PLC (nucleo 1)
+  xTaskCreatePinnedToCore(displayTask, "stamplc_lcd", 6144, nullptr, 1, nullptr, 0);
+}
 } // namespace
 
 uint8_t pinMask_DIN[1]  = {0};
@@ -307,6 +505,9 @@ uint8_t pinMask_AOUT[1] = {0};
 extern "C" uint8_t set_hardware_pwm(uint8_t, float, float);
 
 void hardwareInit() {
+  // Primero la pantalla: su reset (G3) reinicia tambien los expansores
+  displayInit();
+
   // Liberar el reset de los expansores I2C antes de hablar con ellos
   pinMode(STAMPLC_IOEXP_RST, OUTPUT);
   digitalWrite(STAMPLC_IOEXP_RST, HIGH);
@@ -343,12 +544,18 @@ void hardwareInit() {
   pi_ok &= piSetBits(PI_REG_OUTPUT, LED_MASK);
   pi_ok &= piClearBits(PI_REG_HIGH_Z, LED_MASK);
   pi_ok &= piSetBits(PI_REG_IO_DIR, LED_MASK);
+  // Retroiluminacion de la pantalla: P7, activa en bajo -> encendida
+  pi_ok &= piClearBits(PI_REG_OUTPUT, BACKLIGHT_MASK);
+  pi_ok &= piClearBits(PI_REG_HIGH_Z, BACKLIGHT_MASK);
+  pi_ok &= piSetBits(PI_REG_IO_DIR, BACKLIGHT_MASK);
   pi_ok &= i2cReadReg(STAMPLC_PI4IOE_ADDR, PI_REG_OUTPUT, g_pi_out_cache);
 
   g_pi4ioe_ok = pi_ok;
   if (!g_pi4ioe_ok) {
     Serial.println("[HAL:StamPLC] Error inicializando PI4IOE5V6408 en 0x43");
   }
+
+  displayStartTask();
 }
 
 uint8_t set_hardware_pwm(uint8_t, float, float) {
@@ -366,6 +573,7 @@ void updateInputBuffers() {
     } else {
       // IN1..IN4 = P0_4..P0_7 -> %IX0.0..%IX0.3
       // IN5..IN8 = P1_4..P1_7 -> %IX0.4..%IX0.7
+      g_in_bits = static_cast<uint8_t>(((raw_p0 >> 4) & 0x0F) | (raw_p1 & 0xF0));
       for (int i = 0; i < 4; ++i) {
         if (bool_input[0][i] != nullptr) {
           *bool_input[0][i] = ((raw_p0 >> (4 + i)) & 0x01) ? 1 : 0;

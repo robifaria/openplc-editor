@@ -13,6 +13,7 @@ export const GLOBAL_ARDUINO_LIBRARIES: readonly string[] = [
   'CONTROLLINO',
   'DallasTemperature',
   'Ethernet',
+  'M5GFX@0.3.1',
   'megaAVR_PWM',
   'OneWire',
   'P1AM',
