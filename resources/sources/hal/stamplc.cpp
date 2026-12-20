@@ -169,6 +169,7 @@ uint32_t g_last_sensor_ms = 0;
 int16_t g_temp_dc = 0;   // decimas de grado C
 uint16_t g_vin_mv = 0;   // mV
 int16_t g_cur_ma = 0;    // mA, salida del conector IO (getIoSocketOutputCurrent en M5StamPLC)
+volatile int16_t g_wifi_rssi = 0;  // dBm de la senal Wi-Fi; 0 = sin conexion
 
 bool i2cReadWord(uint8_t addr, uint8_t reg, uint16_t &out) {
   Wire.beginTransmission(addr);
@@ -298,6 +299,7 @@ void readSensors() {
   if (i2cReadWord(INA226_ADDR, INA_REG_SHUNT, raw)) {
     g_cur_ma = static_cast<int16_t>(static_cast<int16_t>(raw) / 4);
   }
+  g_wifi_rssi = (WiFi.status() == WL_CONNECTED) ? static_cast<int16_t>(WiFi.RSSI()) : 0;
   readRtc();
 }
 
@@ -615,6 +617,8 @@ void updateInputBuffers() {
   if (bool_input[1][3] != nullptr) *bool_input[1][3] = g_rtc_ok ? 1 : 0;
   if (int_input[3] != nullptr) *int_input[3] = g_rtc_hhmm;
   if (int_input[4] != nullptr) *int_input[4] = g_rtc_wday;
+  // --- Wi-Fi: %IW5 senal en dBm, entero con signo (0 = sin conexion) ---
+  if (int_input[5] != nullptr) *int_input[5] = static_cast<IEC_UINT>(g_wifi_rssi);
 }
 
 void updateOutputBuffers() {

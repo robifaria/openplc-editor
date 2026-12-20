@@ -19,6 +19,7 @@ This fork of [OpenPLC Editor](https://github.com/Autonomy-Logic/openplc-editor) 
 | Debugger over USB (Modbus RTU) | ✅ connects |
 | Modbus TCP server over Wi-Fi (read and write) | ✅ tested |
 | Board sensors: temperature, supply voltage, IO socket current | ✅ tested |
+| Wi-Fi signal strength (dBm) as an analog input | ✅ tested |
 | RTC: read the time, set it over Modbus | ✅ tested |
 | Status display (time, Wi-Fi, IP, inputs, relays, sensors) | ✅ tested |
 | Modbus RTU server over RS485 (PWR-485), together with Modbus TCP | ✅ tested |
@@ -61,6 +62,15 @@ The RGB LED power switch (GPIO38) is turned on at start-up. P7 is the LCD backli
 | INA226 (`0x40`) shunt | `%IW2` | mA (`INT`) | Output current of the IO socket, the same value as `getIoSocketOutputCurrent()` in M5Stack's library. 0 with nothing connected. Not the board's own consumption |
 
 The current uses a 10 mΩ shunt (0.25 mA per step) and is truncated to whole mA. When the board runs from USB only, the supply voltage reads about 4.5 V.
+
+**Wi-Fi signal: analog input, read every 500 ms**
+
+| Signal | IEC address | Unit | Notes |
+|---|---|---|---|
+| Signal strength (RSSI) | `%IW5` | dBm (`INT`) | Negative, e.g. −58. 0 when Wi-Fi is not connected |
+
+As a rough guide: −55 dBm or better is excellent, down to −67 good, down to −75 fair, and
+below −85 the link becomes unreliable.
 
 **RTC RX8130CE (`0x32`): read every 500 ms**
 
@@ -106,7 +116,7 @@ add a short `TON` (30–50 ms) in the program as debounce.
    | 20 … 23 | Digital Input | `%IX1.0` … `%IX1.3` |
    | 10 … 13 | Digital Output | `%QX0.0` … `%QX0.3` |
    | 14 … 16 | Digital Output | `%QX0.4` … `%QX0.6` |
-   | 30 … 34 | Analog Input | `%IW0` … `%IW4` |
+   | 30 … 35 | Analog Input | `%IW0` … `%IW5` |
    | 40 … 41 | Analog Output | `%QW0` … `%QW1` |
 
    The pin numbers are only labels (the HAL uses the channel index). Pin numbers must be
@@ -155,7 +165,13 @@ The StamPLC has no Ethernet of its own and the ESP32-S3 only supports **2.4 GHz*
 | Discrete inputs (FC 02) | 11 | RTC valid |
 | Input registers (FC 04) | 0 – 2 | Temperature, supply voltage, IO socket current |
 | Input registers (FC 04) | 3 – 4 | RTC time (`HHMM`), weekday (1 = Monday … 7 = Sunday) |
+| Input registers (FC 04) | 5 | Wi-Fi signal in dBm, signed (see below) |
 | Holding registers (FC 16) | 0 – 1 | Set the RTC (see below) |
+
+Registers 0 (temperature), 2 (current) and 5 (Wi-Fi signal) are signed 16-bit values. A
+client that reads them as unsigned shows a negative value as 65536 plus that value: −73 dBm
+reads 65463. Set the client to signed 16-bit (`INT16`) or subtract 65536 from any value of
+32768 or more.
 
 A coil written over Modbus is overwritten on every scan if the program also drives that
 output. Leave the outputs you want to control from the network out of the program.
