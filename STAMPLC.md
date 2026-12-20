@@ -20,7 +20,8 @@ This fork of [OpenPLC Editor](https://github.com/Autonomy-Logic/openplc-editor) 
 | Modbus TCP server over Wi-Fi (read and write) | ✅ tested |
 | Board sensors: temperature, supply voltage, IO socket current | ✅ tested |
 | RTC: read the time, set it over Modbus | ✅ tested |
-| Display, RS485, CAN | ❌ not implemented yet |
+| Status display (time, Wi-Fi, IP, inputs, relays, sensors) | ✅ tested |
+| RS485, CAN, microSD | ❌ not implemented yet |
 
 Inputs and relays were checked with a multimeter on the relay contacts.
 
@@ -48,7 +49,7 @@ Nothing is on a plain GPIO pin: the I/O is behind two I2C expanders on the inter
 | LED green | P5 | `%QX0.5` | |
 | LED blue | P4 | `%QX0.6` | |
 
-The RGB LED power switch (GPIO38) is turned on at start-up. P7 (LCD backlight) is not touched.
+The RGB LED power switch (GPIO38) is turned on at start-up. P7 is the LCD backlight, turned on at start-up (see [Status display](#status-display)).
 
 **Board sensors: analog inputs, read every 500 ms**
 
@@ -88,6 +89,9 @@ add a short `TON` (30–50 ms) in the program as debounce.
    npm install
    npm run dev
    ```
+
+   On its first start the editor installs the M5GFX display library (pinned to 0.3.1)
+   together with the other Arduino libraries it needs, so it must be online that time.
 
 2. Create a project and select **M5Stack StamPLC** in **Device → Configuration**.
 
@@ -190,12 +194,34 @@ The board writes the RTC on the next scan, sets RTC valid to 1 and resets both r
 The RTC stores local time and does not handle daylight saving time: set it again after each
 change.
 
+## Status display
+
+The built-in 1.14" screen shows the board status with no configuration. It is drawn by the
+firmware itself, not by the PLC program, and refreshes every 500 ms:
+
+| Line | Content |
+|---|---|
+| Header | RTC time and weekday (`--:--` if the RTC is not valid), Wi-Fi state: green = connected, orange = connecting, grey = Wi-Fi off |
+| 2 | IP address, `Conectando...` or `Sin red` |
+| IN | Inputs 1–8, green = active |
+| OUT | Relays 1–4, red = on |
+| Bottom | Board temperature, supply voltage, IO socket current |
+
+It runs in its own task on core 0, so it does not slow down the PLC scan (core 1). The
+backlight is always on.
+
+Hardware notes, in case you change the code: the ST7789V2 panel (SPI: SCK G7, MOSI G8,
+DC G6, CS G12) shares its reset line G3 with the I/O expanders, so the display is
+initialized first and the expanders after it. The microSD slot shares the SPI bus (CS G10,
+kept high). The backlight is P7 of the PI4IOE5V6408 (active low).
+
 ## Implementation
 
 | File | Purpose |
 |---|---|
 | `src/backend/shared/firmware/hals.json` | Board entry `M5Stack StamPLC` (core `esp32:esp32`, FQBN options `CDCOnBoot=cdc`, `USBMode=hwcdc`, `FlashSize=8M`, `PartitionScheme=default_8MB`) |
-| `resources/sources/hal/stamplc.cpp` | Hardware layer over I2C: AW9523B (inputs, relays), PI4IOE5V6408 (buttons, RGB LED), LM75B and INA226 (sensors), RX8130CE (RTC) |
+| `resources/sources/hal/stamplc.cpp` | Hardware layer over I2C: AW9523B (inputs, relays), PI4IOE5V6408 (buttons, RGB LED), LM75B and INA226 (sensors), RX8130CE (RTC), ST7789V2 status display (M5GFX) |
+| `src/backend/shared/packages/arduino-dependencies.ts` | Adds `M5GFX@0.3.1` to the libraries the editor installs at startup |
 | `tools/stamplc/set_rtc_time.py` | Sets the RTC from a computer over Modbus TCP |
 | `src/backend/shared/hardware/board-info-resolver.ts` | Passes `defaultSerial`, `platformOptions` and `networkInterfaces` from `hals.json` boards to the build |
 | `src/backend/editor/hardware/hardware-module.ts`, `types.ts` | Forward the same fields to the editor screens (board list) |
@@ -206,6 +232,7 @@ change.
 
 - OpenPLC Editor 4.4.2 (run from source)
 - Arduino core `esp32:esp32` 3.3.10
+- M5GFX 0.3.1
 - Fedora Linux 45 (x64)
 
 ## License
