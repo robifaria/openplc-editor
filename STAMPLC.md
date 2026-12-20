@@ -17,6 +17,7 @@ This fork of [OpenPLC Editor](https://github.com/Autonomy-Logic/openplc-editor) 
 | Compile and upload from the editor over USB (no button needed) | ✅ tested |
 | 8 MB flash (`default_8MB` partition scheme) | ✅ tested |
 | Debugger over USB (Modbus RTU) | ✅ connects |
+| Modbus TCP server over Wi-Fi (read and write) | ✅ tested |
 | Display, RS485, CAN, temperature/power sensors, RTC | ❌ not implemented yet |
 
 Inputs and relays were checked with a multimeter on the relay contacts.
@@ -80,13 +81,57 @@ add a short `TON` (30–50 ms) in the program as debounce.
 
 4. Use those addresses in your program variables, then compile and upload over USB.
 
+## Modbus TCP over Wi-Fi
+
+The StamPLC has no Ethernet of its own and the ESP32-S3 only supports **2.4 GHz** Wi-Fi.
+
+1. In the project, **+ → Server**, protocol **Modbus/TCP**. Enable it and set
+   **Transport** to **Modbus RTU and TCP** (keeps Modbus over USB as a fallback). Port 502.
+
+2. The editor has no network form for `hals.json` boards, so add the Wi-Fi settings to the
+   project's `devices/configuration.json` by hand, **with the editor closed**. They go in
+   both `vendorScreenData` and `vendorScreenDataByBoard["M5Stack StamPLC"]`:
+
+   ```json
+   "network": {
+     "enabled": true,
+     "interface": "Wi-Fi",
+     "wifi_ssid": "YOUR_2_4_GHZ_SSID",
+     "wifi_password": "YOUR_PASSWORD",
+     "enable_dhcp": true
+   }
+   ```
+
+   The password ends up in the firmware and in `configuration.json`: keep that file out of
+   any public repository.
+
+3. Compile and upload. The board gets an IP by DHCP (a DHCP reservation in the router is
+   recommended).
+
+**Modbus addresses** (slave ID 1, port 502):
+
+| Modbus | Address | Signal |
+|---|---|---|
+| Discrete inputs (FC 02) | 0 – 7 | Inputs 1–8 |
+| Discrete inputs (FC 02) | 8 – 10 | Buttons A, B, C |
+| Coils (FC 01 / 05) | 0 – 3 | Relays 1–4 |
+| Coils (FC 01 / 05) | 4 – 6 | LED red, green, blue |
+
+A coil written over Modbus is overwritten on every scan if the program also drives that
+output. Leave the outputs you want to control from the network out of the program.
+
+Wi-Fi power saving stays on, so replies can take a few hundred milliseconds; use a client
+timeout of at least 1 s.
+
 ## Implementation
 
 | File | Purpose |
 |---|---|
 | `src/backend/shared/firmware/hals.json` | Board entry `M5Stack StamPLC` (core `esp32:esp32`, FQBN options `CDCOnBoot=cdc`, `USBMode=hwcdc`, `FlashSize=8M`, `PartitionScheme=default_8MB`) |
 | `resources/sources/hal/stamplc.cpp` | Hardware layer: AW9523B (inputs, relays) and PI4IOE5V6408 (buttons, RGB LED) over I2C |
-| `src/backend/shared/hardware/board-info-resolver.ts` | Passes `defaultSerial` and `platformOptions` from `hals.json` boards to the build |
+| `src/backend/shared/hardware/board-info-resolver.ts` | Passes `defaultSerial`, `platformOptions` and `networkInterfaces` from `hals.json` boards to the build |
+| `src/backend/editor/hardware/hardware-module.ts`, `types.ts` | Forward the same fields to the editor screens (board list) |
+| `src/middleware/shared/utils/modbus-server-profile/resolve.ts` | A board that declares `networkInterfaces` gets Modbus TCP even without a VPP network screen |
 | `src/backend/editor/compiler/compiler-module.ts` | Fix: FQBN options joined with `,` instead of `:` (reported upstream as [#1378](https://github.com/Autonomy-Logic/openplc-editor/issues/1378)) |
 
 ## Tested with
