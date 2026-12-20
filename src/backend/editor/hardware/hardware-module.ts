@@ -281,6 +281,9 @@ class HardwareModule {
                 .filter(Boolean) ?? [],
           },
           ...(boardData.debug ? { debug: boardData.debug } : {}),
+          ...(boardData.defaultSerial ? { defaultSerial: boardData.defaultSerial } : {}),
+          ...(boardData.platformOptions ? { platformOptions: boardData.platformOptions } : {}),
+          ...(boardData.networkInterfaces ? { networkInterfaces: boardData.networkInterfaces } : {}),
         })
       })
     }

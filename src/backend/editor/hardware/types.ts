@@ -61,6 +61,10 @@ const BoardInfoSchema = z.object({
   // so downstream entries that do carry them still validate.
   updatedAt: z.number().optional(),
   version: z.string().optional(),
+  // hals.json board fields forwarded to the renderer (see hardware-module.ts).
+  defaultSerial: z.string().optional(),
+  platformOptions: z.custom<PlatformOption[]>().optional(),
+  networkInterfaces: z.array(z.string()).optional(),
 })
 
 type BoardInfo = z.infer<typeof BoardInfoSchema>
@@ -159,6 +163,10 @@ type AvailableBoards = Map<
     /** VPP-declared FQBN sub-options (e.g. Nano cpu=atmega328old). Absent
      *  when the manifest doesn't expose variants — see ports/types.ts. */
     platformOptions?: PlatformOption[]
+    /** TCP carriers the board can bring up (hals.json `networkInterfaces`). */
+    networkInterfaces?: string[]
+    /** Default serial port name for the debugger (hals.json `defaultSerial`). */
+    defaultSerial?: string
     /** Manifest-declared capability overrides (e.g. a runtime-v4 GPIO board
      *  setting `pinMapping: true`). Merged over the preset by
      *  `resolveTargetCapabilities`. */

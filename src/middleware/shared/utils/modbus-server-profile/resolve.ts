@@ -141,7 +141,11 @@ export function resolveModbusServerProfile(board: ModbusBoardInfoLike | undefine
     // TCP there emits `MBTCP` into a firmware with no stack -- on an ESP32 with
     // no RMII PHY that compiles `MBTCP_ETHERNET` to `ETH.begin()` and never
     // links. `networkInterfaces: []` is an explicit refusal and says the same.
-    const hasNetwork = board.networkInterfaces?.length !== 0 && !!findBoardScreen(screens, BOARD_NETWORK_SCREEN)
+    // A hals.json board has no package screens, so it states its carriers by
+    // declaring them in `networkInterfaces`.
+    const declaresCarrier = (board.networkInterfaces?.length ?? 0) > 0
+    const hasNetwork =
+      board.networkInterfaces?.length !== 0 && (declaresCarrier || !!findBoardScreen(screens, BOARD_NETWORK_SCREEN))
     if (caps.modbusTcpServer && hasNetwork) transports.push('tcp')
     if (transports.length === 0) return NO_SERVER
 

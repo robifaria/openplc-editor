@@ -69,6 +69,8 @@ export interface HalsBoardEntry {
   /** Default serial port name for debugger / fallback UART (e.g. "USBSerial"). */
   defaultSerial?: string
   platformOptions?: PlatformOption[]
+  /** TCP carriers a hals.json board can bring up (e.g. ["Wi-Fi"]). */
+  networkInterfaces?: string[]
   /** Per-board capability overrides — same merge semantics as the
    *  VPP-side `device.capabilities` field.  Resolved by
    *  `resolveTargetCapabilities` on top of the compiler preset. */
@@ -318,6 +320,7 @@ export class BoardInfoResolver {
     if (entry.max_data_size !== undefined) info.maxDataSize = entry.max_data_size
     if (entry.defaultSerial) info.defaultSerial = entry.defaultSerial
     if (entry.platformOptions) info.platformOptions = entry.platformOptions
+    if (entry.networkInterfaces) info.networkInterfaces = entry.networkInterfaces
     if (entry.capabilities) info.capabilities = entry.capabilities
     if (entry.debug) info.debug = entry.debug
     return info
