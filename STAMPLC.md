@@ -19,7 +19,8 @@ This fork of [OpenPLC Editor](https://github.com/Autonomy-Logic/openplc-editor) 
 | Debugger over USB (Modbus RTU) | ✅ connects |
 | Modbus TCP server over Wi-Fi (read and write) | ✅ tested |
 | Board sensors: temperature, supply voltage, IO socket current | ✅ tested |
-| Display, RS485, CAN, RTC | ❌ not implemented yet |
+| RTC: read the time, set it over Modbus | ✅ tested |
+| Display, RS485, CAN | ❌ not implemented yet |
 
 Inputs and relays were checked with a multimeter on the relay contacts.
 
@@ -59,6 +60,20 @@ The RGB LED power switch (GPIO38) is turned on at start-up. P7 (LCD backlight) i
 
 The current uses a 10 mΩ shunt (0.25 mA per step) and is truncated to whole mA. When the board runs from USB only, the supply voltage reads about 4.5 V.
 
+**RTC RX8130CE (`0x32`): read every 500 ms**
+
+| Signal | IEC address | Notes |
+|---|---|---|
+| RTC valid | `%IX1.3` | 1 = the RTC has a valid time. 0 if it was never set or lost the time |
+| Time | `%IW3` | `HHMM` as a number (`UINT`): 1205 = 12:05 |
+| Weekday | `%IW4` | 1 = Monday … 7 = Sunday |
+| Set time, high word | `%QW0` | See [Setting the RTC](#setting-the-rtc) |
+| Set time, low word | `%QW1` | |
+
+When RTC valid is 0, ignore `%IW3` and `%IW4`. The RTC keeps running from its backup
+battery when the board is unplugged. The HAL does not change the RTC's backup or charging
+configuration.
+
 The buttons have a 100 nF filter capacitor on the board. For counters or toggle logic,
 add a short `TON` (30–50 ms) in the program as debounce.
 
@@ -83,13 +98,17 @@ add a short `TON` (30–50 ms) in the program as debounce.
    | Pin | Type | Address |
    |---|---|---|
    | 0 … 7 | Digital Input | `%IX0.0` … `%IX0.7` |
-   | 20 … 22 | Digital Input | `%IX1.0` … `%IX1.2` |
+   | 20 … 23 | Digital Input | `%IX1.0` … `%IX1.3` |
    | 10 … 13 | Digital Output | `%QX0.0` … `%QX0.3` |
    | 14 … 16 | Digital Output | `%QX0.4` … `%QX0.6` |
-   | 30 … 32 | Analog Input | `%IW0` … `%IW2` |
+   | 30 … 34 | Analog Input | `%IW0` … `%IW4` |
+   | 40 … 41 | Analog Output | `%QW0` … `%QW1` |
 
    The pin numbers are only labels (the HAL uses the channel index). Pin numbers must be
    unique across inputs and outputs.
+
+   The addresses work over Modbus even if no program variable uses them; declare variables
+   only for the signals your program needs.
 
 4. Use those addresses in your program variables, then compile and upload over USB.
 
@@ -128,7 +147,10 @@ The StamPLC has no Ethernet of its own and the ESP32-S3 only supports **2.4 GHz*
 | Discrete inputs (FC 02) | 8 – 10 | Buttons A, B, C |
 | Coils (FC 01 / 05) | 0 – 3 | Relays 1–4 |
 | Coils (FC 01 / 05) | 4 – 6 | LED red, green, blue |
+| Discrete inputs (FC 02) | 11 | RTC valid |
 | Input registers (FC 04) | 0 – 2 | Temperature, supply voltage, IO socket current |
+| Input registers (FC 04) | 3 – 4 | RTC time (`HHMM`), weekday (1 = Monday … 7 = Sunday) |
+| Holding registers (FC 16) | 0 – 1 | Set the RTC (see below) |
 
 A coil written over Modbus is overwritten on every scan if the program also drives that
 output. Leave the outputs you want to control from the network out of the program.
@@ -136,12 +158,45 @@ output. Leave the outputs you want to control from the network out of the progra
 Wi-Fi power saving stays on, so replies can take a few hundred milliseconds; use a client
 timeout of at least 1 s.
 
+## Setting the RTC
+
+The RTC is set over Modbus TCP, so the Wi-Fi setup above is needed.
+
+**With the script.** [`tools/stamplc/set_rtc_time.py`](tools/stamplc/set_rtc_time.py)
+sends your computer's local time and reads it back from the board. It needs only Python 3:
+
+```sh
+python3 tools/stamplc/set_rtc_time.py 192.168.1.50
+```
+
+```
+Computer time: 2026-12-20 12:04:57
+Value sent:    851083497 (%QW0 = 12986, %QW1 = 33001)
+Board time:    12:04, Sunday, RTC valid = 1
+OK
+```
+
+**From another Modbus client** (Node-RED, Home Assistant, a SCADA…):
+
+1. Compute the number of seconds from 2000-01-01 00:00:00 to the local time you want,
+   for example `unix_time + utc_offset_seconds - 946684800`.
+2. Write it as a 32-bit value to holding registers 0 and 1 (high word first) **in a single
+   Write Multiple Registers request (FC 16)**. Two separate single-register writes set a
+   wrong time, because the board would act on the first one alone.
+
+The board writes the RTC on the next scan, sets RTC valid to 1 and resets both registers to
+0. Values outside 2000–2099 are ignored. The program must not write `%QW0` or `%QW1`.
+
+The RTC stores local time and does not handle daylight saving time: set it again after each
+change.
+
 ## Implementation
 
 | File | Purpose |
 |---|---|
 | `src/backend/shared/firmware/hals.json` | Board entry `M5Stack StamPLC` (core `esp32:esp32`, FQBN options `CDCOnBoot=cdc`, `USBMode=hwcdc`, `FlashSize=8M`, `PartitionScheme=default_8MB`) |
-| `resources/sources/hal/stamplc.cpp` | Hardware layer over I2C: AW9523B (inputs, relays), PI4IOE5V6408 (buttons, RGB LED), LM75B and INA226 (sensors) |
+| `resources/sources/hal/stamplc.cpp` | Hardware layer over I2C: AW9523B (inputs, relays), PI4IOE5V6408 (buttons, RGB LED), LM75B and INA226 (sensors), RX8130CE (RTC) |
+| `tools/stamplc/set_rtc_time.py` | Sets the RTC from a computer over Modbus TCP |
 | `src/backend/shared/hardware/board-info-resolver.ts` | Passes `defaultSerial`, `platformOptions` and `networkInterfaces` from `hals.json` boards to the build |
 | `src/backend/editor/hardware/hardware-module.ts`, `types.ts` | Forward the same fields to the editor screens (board list) |
 | `src/middleware/shared/utils/modbus-server-profile/resolve.ts` | A board that declares `networkInterfaces` gets Modbus TCP even without a VPP network screen |
