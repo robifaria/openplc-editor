@@ -73,6 +73,8 @@ bool g_aw9523_ok = false;
 bool g_pi4ioe_ok = false;
 uint8_t g_out_p0_cache = 0x00;
 uint8_t g_pi_out_cache = 0x00;  // copia del registro de salida del PI4IOE5V6408
+constexpr uint8_t LCD_BL_MASK  = 0x80;  // P7: retroiluminacion de la pantalla, activa en bajo
+volatile bool g_display_off = false;    // %QX0.7 = 1: pantalla apagada
 
 bool i2cWriteReg(uint8_t addr, uint8_t reg, uint8_t val) {
   Wire.beginTransmission(addr);
@@ -147,6 +149,14 @@ void updateLed() {
   if (plcOutput(0, 4)) next &= static_cast<uint8_t>(~(1U << LED_R_BIT));  // %QX0.4 rojo
   if (plcOutput(0, 5)) next &= static_cast<uint8_t>(~(1U << LED_G_BIT));  // %QX0.5 verde
   if (plcOutput(0, 6)) next &= static_cast<uint8_t>(~(1U << LED_B_BIT));  // %QX0.6 azul
+  // %QX0.7 = 1 apaga la pantalla (P7 a 1 = retroiluminacion apagada)
+  const bool display_off = plcOutput(0, 7);
+  g_display_off = display_off;
+  if (display_off) {
+    next |= LCD_BL_MASK;
+  } else {
+    next &= static_cast<uint8_t>(~LCD_BL_MASK);
+  }
 
   if (next == g_pi_out_cache) return;
   if (i2cWriteReg(STAMPLC_PI4IOE_ADDR, PI_REG_OUTPUT, next)) {
@@ -456,6 +466,10 @@ void drawStatus(LovyanGFX &g) {
 
 void displayTask(void *) {
   for (;;) {
+    if (g_display_off) {  // pantalla apagada: no se dibuja
+      vTaskDelay(pdMS_TO_TICKS(DISPLAY_PERIOD_MS));
+      continue;
+    }
     if (g_canvas != nullptr) {
       drawStatus(*g_canvas);
       g_canvas->pushSprite(0, 0);

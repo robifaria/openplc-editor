@@ -22,6 +22,7 @@ This fork of [OpenPLC Editor](https://github.com/Autonomy-Logic/openplc-editor) 
 | Wi-Fi signal strength (dBm) as an analog input | ✅ tested |
 | RTC: read the time, set it over Modbus | ✅ tested |
 | Status display (time, Wi-Fi, IP, inputs, relays, sensors) | ✅ tested |
+| Display on/off from the program or Modbus | ✅ tested |
 | Modbus RTU server over RS485 (PWR-485), together with Modbus TCP | ✅ tested |
 | CAN, microSD | ❌ not implemented yet |
 
@@ -50,8 +51,9 @@ Nothing is on a plain GPIO pin: the I/O is behind two I2C expanders on the inter
 | LED red | P6 | `%QX0.4` | 1 = on (active low, inverted by the HAL) |
 | LED green | P5 | `%QX0.5` | |
 | LED blue | P4 | `%QX0.6` | |
+| Display off | P7 | `%QX0.7` | 1 = display off. 0, or no pin mapping row, = on |
 
-The RGB LED power switch (GPIO38) is turned on at start-up. P7 is the LCD backlight, turned on at start-up (see [Status display](#status-display)).
+The RGB LED power switch (GPIO38) is turned on at start-up. P7 is the LCD backlight, on at start-up and switched off by `%QX0.7` (see [Status display](#status-display)).
 
 **Board sensors: analog inputs, read every 500 ms**
 
@@ -115,7 +117,7 @@ add a short `TON` (30–50 ms) in the program as debounce.
    | 0 … 7 | Digital Input | `%IX0.0` … `%IX0.7` |
    | 20 … 23 | Digital Input | `%IX1.0` … `%IX1.3` |
    | 10 … 13 | Digital Output | `%QX0.0` … `%QX0.3` |
-   | 14 … 16 | Digital Output | `%QX0.4` … `%QX0.6` |
+   | 14 … 17 | Digital Output | `%QX0.4` … `%QX0.7` |
    | 30 … 35 | Analog Input | `%IW0` … `%IW5` |
    | 40 … 41 | Analog Output | `%QW0` … `%QW1` |
 
@@ -162,6 +164,7 @@ The StamPLC has no Ethernet of its own and the ESP32-S3 only supports **2.4 GHz*
 | Discrete inputs (FC 02) | 8 – 10 | Buttons A, B, C |
 | Coils (FC 01 / 05) | 0 – 3 | Relays 1–4 |
 | Coils (FC 01 / 05) | 4 – 6 | LED red, green, blue |
+| Coils (FC 01 / 05) | 7 | Display off (1 = off) |
 | Discrete inputs (FC 02) | 11 | RTC valid |
 | Input registers (FC 04) | 0 – 2 | Temperature, supply voltage, IO socket current |
 | Input registers (FC 04) | 3 – 4 | RTC time (`HHMM`), weekday (1 = Monday … 7 = Sunday) |
@@ -257,8 +260,16 @@ firmware itself, not by the PLC program, and refreshes every 500 ms:
 | OUT | Relays 1–4, red = on |
 | Bottom | Board temperature, supply voltage, IO socket current |
 
-It runs in its own task on core 0, so it does not slow down the PLC scan (core 1). The
-backlight is always on.
+It runs in its own task on core 0, so it does not slow down the PLC scan (core 1).
+
+`%QX0.7` = 1 (coil 7 over Modbus) switches the backlight off and stops drawing; back to 0,
+the screen comes on and redraws within 500 ms. The program can drive it too, for example:
+
+- Auto-off: a `TOF` of a few minutes fed by the buttons A, B and C (`%IX1.0`–`%IX1.2`),
+  with its inverted output to `%QX0.7`, so any button wakes the screen.
+- Night mode: compare the RTC time `%IW3` (`HHMM`) and set `%QX0.7` from 2300 to 0700.
+
+If the program drives `%QX0.7`, a value written over Modbus is overwritten on the next scan.
 
 Hardware notes, in case you change the code: the ST7789V2 panel (SPI: SCK G7, MOSI G8,
 DC G6, CS G12) shares its reset line G3 with the I/O expanders, so the display is
