@@ -21,7 +21,8 @@ This fork of [OpenPLC Editor](https://github.com/Autonomy-Logic/openplc-editor) 
 | Board sensors: temperature, supply voltage, IO socket current | ✅ tested |
 | RTC: read the time, set it over Modbus | ✅ tested |
 | Status display (time, Wi-Fi, IP, inputs, relays, sensors) | ✅ tested |
-| RS485, CAN, microSD | ❌ not implemented yet |
+| Modbus RTU server over RS485 (PWR-485), together with Modbus TCP | ✅ tested |
+| CAN, microSD | ❌ not implemented yet |
 
 Inputs and relays were checked with a multimeter on the relay contacts.
 
@@ -162,6 +163,39 @@ output. Leave the outputs you want to control from the network out of the progra
 Wi-Fi power saving stays on, so replies can take a few hundred milliseconds; use a client
 timeout of at least 1 s.
 
+## Modbus RTU over RS485
+
+The StamPLC has an RS485 transceiver on board (SIT3088) on the orange **PWR-485** connector.
+The Modbus server can answer on it while USB stays free for the editor and the debugger,
+and Modbus TCP keeps working at the same time.
+
+1. In the Modbus server (**+ → Server**), set **Transport** to **Modbus RTU and TCP** (or RTU
+   only), **Serial Port** to **Serial1** and choose the **Baud Rate** (9600 is the usual
+   choice). The frame format is 8N1.
+
+2. Wire the bus. Looking at the orange connector, from left to right:
+
+   | Pin | Signal | Connect to |
+   |---|---|---|
+   | 1 | GND | GND of the other device |
+   | 2 | + (board supply voltage) | **nothing** (see below) |
+   | 3 | A | A |
+   | 4 | B | B |
+
+   Pin 2 carries the board's input voltage, meant to power M5Stack Roller485/RollerCAN
+   units (6–16 V). Leave it free unless the other device is designed for it. If there is
+   no reply, swap A and B: some manufacturers name them the other way round.
+
+3. Compile and upload over USB.
+
+The Modbus addresses are the same as over TCP (see the table above), with the slave ID set
+in the server. The board has a 120 Ω termination resistor switched on, as printed on its
+label.
+
+Hardware notes: RX is G39, TX is G0 and the driver enable is G46, switched by the firmware
+(`MBSERIAL_TXPIN`). G0 is also the BOOT pin; in our tests the board started and was
+programmed normally with the bus connected.
+
 ## Setting the RTC
 
 The RTC is set over Modbus TCP, so the Wi-Fi setup above is needed.
@@ -219,11 +253,11 @@ kept high). The backlight is P7 of the PI4IOE5V6408 (active low).
 
 | File | Purpose |
 |---|---|
-| `src/backend/shared/firmware/hals.json` | Board entry `M5Stack StamPLC` (core `esp32:esp32`, FQBN options `CDCOnBoot=cdc`, `USBMode=hwcdc`, `FlashSize=8M`, `PartitionScheme=default_8MB`) |
-| `resources/sources/hal/stamplc.cpp` | Hardware layer over I2C: AW9523B (inputs, relays), PI4IOE5V6408 (buttons, RGB LED), LM75B and INA226 (sensors), RX8130CE (RTC), ST7789V2 status display (M5GFX) |
+| `src/backend/shared/firmware/hals.json` | Board entry `M5Stack StamPLC` (core `esp32:esp32`, FQBN options `CDCOnBoot=cdc`, `USBMode=hwcdc`, `FlashSize=8M`, `PartitionScheme=default_8MB`); UARTs `Serial` and `Serial1`, RS485 enable pin `Serial1: 46` |
+| `resources/sources/hal/stamplc.cpp` | Hardware layer over I2C: AW9523B (inputs, relays), PI4IOE5V6408 (buttons, RGB LED), LM75B and INA226 (sensors), RX8130CE (RTC), ST7789V2 status display (M5GFX); RS485 pins of `Serial1` |
 | `src/backend/shared/packages/arduino-dependencies.ts` | Adds `M5GFX@0.3.1` to the libraries the editor installs at startup |
 | `tools/stamplc/set_rtc_time.py` | Sets the RTC from a computer over Modbus TCP |
-| `src/backend/shared/hardware/board-info-resolver.ts` | Passes `defaultSerial`, `platformOptions` and `networkInterfaces` from `hals.json` boards to the build |
+| `src/backend/shared/hardware/board-info-resolver.ts` | Passes `defaultSerial`, `platformOptions`, `networkInterfaces`, `serialPorts` and `rs485FixedPins` from `hals.json` boards to the build |
 | `src/backend/editor/hardware/hardware-module.ts`, `types.ts` | Forward the same fields to the editor screens (board list) |
 | `src/middleware/shared/utils/modbus-server-profile/resolve.ts` | A board that declares `networkInterfaces` gets Modbus TCP even without a VPP network screen |
 | `src/backend/editor/compiler/compiler-module.ts` | Fix: FQBN options joined with `,` instead of `:` (reported upstream as [#1378](https://github.com/Autonomy-Logic/openplc-editor/issues/1378)) |
