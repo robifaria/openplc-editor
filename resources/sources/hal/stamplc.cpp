@@ -447,7 +447,7 @@ class StamPlcDisplay : public lgfx::LGFX_Device {
     {
       auto cfg = _panel.config();
       cfg.pin_cs          = 12;
-      cfg.pin_rst         = 3;   // tambien reinicia los expansores: init antes que ellos
+      cfg.pin_rst         = -1;  // G3 lo reinicia el HAL (compartido con los expansores)
       cfg.pin_busy        = -1;
       cfg.panel_width     = 135;
       cfg.panel_height    = 240;
@@ -609,8 +609,7 @@ void displayPushFrame() {
 }
 #endif
 
-// Se llama al principio de hardwareInit(): el reset de la pantalla (G3) reinicia tambien
-// el AW9523B y el PI4IOE5V6408, que se configuran despues.
+// Se llama desde hardwareInit(), despues del reset de G3 (que reinicia tambien la pantalla).
 void displayInit() {
   pinMode(SD_CS_PIN, OUTPUT);
   digitalWrite(SD_CS_PIN, HIGH);  // microSD desactivada: comparte el bus SPI
@@ -650,8 +649,18 @@ uint8_t pinMask_AOUT[1] = {0};
 extern "C" uint8_t set_hardware_pwm(uint8_t, float, float);
 
 void hardwareInit() {
-  // Primero la pantalla: su reset (G3) reinicia tambien los expansores
+  // Reset de G3: reinicia a la vez el AW9523B, el PI4IOE5V6408 y la pantalla. Lo da el HAL
+  // y no la libreria de la pantalla, para que los expansores no dependan de ella. Mismos
+  // tiempos que esa libreria: 10 ms en bajo y 64 ms de espera tras soltarlo.
+  pinMode(STAMPLC_IOEXP_RST, OUTPUT);
+  digitalWrite(STAMPLC_IOEXP_RST, LOW);
+  delay(10);
+  digitalWrite(STAMPLC_IOEXP_RST, HIGH);
+  delay(64);
+
+#if !defined(STAMPLC_NO_DISPLAY)
   displayInit();
+#endif
 
 #if defined(MBTCP_ETHERNET)
   // W5500 en el StamPLC-Bus (CS G11), en el bus SPI de la pantalla (SCK G7, MISO G9,
@@ -665,10 +674,6 @@ void hardwareInit() {
   // RS485 (conector PWR-485): RX G39, TX G0. La direccion (G46) la maneja el firmware
   // con MBSERIAL_TXPIN. Se fija aqui porque el firmware abre Serial1 sin indicar pines.
   Serial1.setPins(39, 0);
-
-  // Liberar el reset de los expansores I2C antes de hablar con ellos
-  pinMode(STAMPLC_IOEXP_RST, OUTPUT);
-  digitalWrite(STAMPLC_IOEXP_RST, HIGH);
 
   // Alimentar el LED RGB
   pinMode(STAMPLC_RGB_PWR, OUTPUT);
@@ -715,7 +720,9 @@ void hardwareInit() {
     Serial.println("[HAL:StamPLC] Error inicializando PI4IOE5V6408 en 0x43");
   }
 
+#if !defined(STAMPLC_NO_DISPLAY)
   displayStartTask();
+#endif
 }
 
 uint8_t set_hardware_pwm(uint8_t, float, float) {

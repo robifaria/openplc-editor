@@ -351,10 +351,15 @@ the screen comes on and redraws within 500 ms. The program can drive it too, for
 
 If the program drives `%QX0.7`, a value written over Modbus is overwritten on the next scan.
 
+To run without the display, add `STAMPLC_NO_DISPLAY` to the board's `define` list in
+`hals.json` and restart the editor: the screen stays blank (`%QX0.7` = 1 switches its backlight
+off) and the rest of the board works as usual.
+
 Hardware notes, in case you change the code: the ST7789V2 panel (SPI: SCK G7, MOSI G8,
-DC G6, CS G12) shares its reset line G3 with the I/O expanders, so the display is
-initialized first and the expanders after it. The microSD slot shares the SPI bus (CS G10,
-kept high). The backlight is P7 of the PI4IOE5V6408 (active low).
+DC G6, CS G12) shares its reset line G3 with the I/O expanders. The HAL resets G3 itself at
+start-up (10 ms low, then 64 ms before the first I2C access), which resets the display and
+both expanders at once; the display library is set not to touch G3. The microSD slot shares
+the SPI bus (CS G10, kept high). The backlight is P7 of the PI4IOE5V6408 (active low).
 
 ## Implementation
 
