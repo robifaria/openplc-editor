@@ -7,6 +7,9 @@ modbus_tcp.cpp - Modbus TCP transport (Ethernet / WiFi / ESP ETH)
 #include <string.h>       // memset -- wiping a discarded frame
 
 #include "modbus_tcp.h"
+#if defined(MBTCP_ETHERNET) && defined(ARDUINO_ARCH_ESP32)
+    #include <esp_mac.h>
+#endif
 #include "modbus_pdu.h"   // process_mbpacket
 #include "modbus_master_config.h"
 
@@ -58,6 +61,20 @@ void mbconfig_ethernet_iface(uint8_t *mac, uint8_t *ip, uint8_t *dns, uint8_t *g
                 (ETH.config(ip, gateway, subnet, dns));
 
         #else
+            #if defined(ARDUINO_ARCH_ESP32)
+                // No MAC in the project (MBTCP_MAC is a lone 0): derive a locally
+                // administered MAC from the chip's factory MAC, unique per board,
+                // instead of handing begin() one byte followed by whatever is next in
+                // memory -- with which no DHCP server answers.
+                static const uint8_t cfg_mac[] = { MBTCP_MAC };
+                static uint8_t esp_mac[6];
+                if (sizeof(cfg_mac) < 6) {
+                    uint8_t base_mac[6];
+                    esp_efuse_mac_get_default(base_mac);
+                    esp_derive_local_mac(esp_mac, base_mac);
+                    mac = esp_mac;
+                }
+            #endif
             // The module's chip select, when the board says where it is. Both
             // libraries default to pin 10 (the Uno shield's wiring), which is
             // wrong on every board that is not an Uno -- the Pico's SPI0 CS is

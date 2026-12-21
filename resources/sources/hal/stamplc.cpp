@@ -6,6 +6,10 @@
 #include <lgfx/v1/panel/Panel_ST7789.hpp>
 #include "Arduino.h"
 #include "defines.h"
+#if defined(MBTCP_ETHERNET)
+#include <SPI.h>
+#include <Ethernet.h>  // W5500 en el StamPLC-Bus (libreria WIZnet, como M5Stack)
+#endif
 
 extern "C" {
 #include "openplc.h"
@@ -180,6 +184,10 @@ int16_t g_temp_dc = 0;   // decimas de grado C
 uint16_t g_vin_mv = 0;   // mV
 int16_t g_cur_ma = 0;    // mA, salida del conector IO (getIoSocketOutputCurrent en M5StamPLC)
 volatile int16_t g_wifi_rssi = 0;  // dBm de la senal Wi-Fi; 0 = sin conexion
+#if defined(MBTCP_ETHERNET)
+volatile bool     g_eth_link = false;  // cable conectado
+volatile uint32_t g_eth_ip   = 0;      // IP de Ethernet; 0 = sin IP
+#endif
 
 bool i2cReadWord(uint8_t addr, uint8_t reg, uint16_t &out) {
   Wire.beginTransmission(addr);
@@ -335,6 +343,11 @@ void readSensors() {
     g_cur_ma = static_cast<int16_t>(static_cast<int16_t>(raw) / 4);
   }
   g_wifi_rssi = (WiFi.status() == WL_CONNECTED) ? static_cast<int16_t>(WiFi.RSSI()) : 0;
+#if defined(MBTCP_ETHERNET)
+  // Aqui (tarea del PLC) y no en la de la pantalla: el W5500 y la pantalla comparten el SPI
+  g_eth_link = Ethernet.linkStatus() == LinkON;
+  g_eth_ip   = static_cast<uint32_t>(Ethernet.localIP());
+#endif
   readRtc();
 }
 
@@ -425,20 +438,33 @@ void drawStatus(LovyanGFX &g) {
   g.setTextDatum(lgfx::textdatum_t::middle_center);
   g.drawString(buf, w / 2 + 6, 10);
 
+#if defined(MBTCP_ETHERNET)
+  const bool connected = g_eth_link && g_eth_ip != 0;
+  const bool wifi_off  = !g_eth_link;  // sin cable
+  const char *net_name = "Eth";
+  const char *no_net   = "Sin cable";
+#else
   const bool connected = WiFi.status() == WL_CONNECTED;
   const bool wifi_off  = WiFi.getMode() == WIFI_MODE_NULL;
+  const char *net_name = "Wi-Fi";
+  const char *no_net   = "Sin red";
+#endif
   const uint16_t dot   = connected ? COL_GREEN : (wifi_off ? COL_GREY : COL_ORANGE);
   g.setTextDatum(lgfx::textdatum_t::middle_right);
-  g.drawString("Wi-Fi", w - 18, 10);
+  g.drawString(net_name, w - 18, 10);
   g.fillCircle(w - 9, 10, 5, dot);
 
   // IP
   g.setTextColor(COL_WHITE, COL_BLACK);
   g.setTextDatum(lgfx::textdatum_t::middle_left);
   if (connected) {
+#if defined(MBTCP_ETHERNET)
+    g.drawString(IPAddress(g_eth_ip).toString().c_str(), 4, 31);
+#else
     g.drawString(WiFi.localIP().toString().c_str(), 4, 31);
+#endif
   } else {
-    g.drawString(wifi_off ? "Sin red" : "Conectando...", 4, 31);
+    g.drawString(wifi_off ? no_net : "Conectando...", 4, 31);
   }
 
   // Entradas (verde) y reles (rojo)
@@ -489,21 +515,44 @@ void drawStatus(LovyanGFX &g) {
   g.drawString(buf, 170, 118);
 }
 
+#if defined(MBTCP_ETHERNET)
+// La pantalla y el W5500 comparten el bus SPI2. Con Ethernet, esta tarea solo pinta en
+// memoria y la imagen la envia la tarea del PLC (displayPushFrame), la misma que usa el
+// W5500, asi nunca coinciden en el bus.
+volatile bool g_frame_ready = false;
+#endif
+
 void displayTask(void *) {
   for (;;) {
     if (g_display_off) {  // pantalla apagada: no se dibuja
       vTaskDelay(pdMS_TO_TICKS(DISPLAY_PERIOD_MS));
       continue;
     }
+#if defined(MBTCP_ETHERNET)
+    if (g_canvas != nullptr && !g_frame_ready) {
+      drawStatus(*g_canvas);
+      g_frame_ready = true;
+    }
+#else
     if (g_canvas != nullptr) {
       drawStatus(*g_canvas);
       g_canvas->pushSprite(0, 0);
     } else {
       drawStatus(g_display);
     }
+#endif
     vTaskDelay(pdMS_TO_TICKS(DISPLAY_PERIOD_MS));
   }
 }
+
+#if defined(MBTCP_ETHERNET)
+// Desde updateOutputBuffers() (tarea del PLC)
+void displayPushFrame() {
+  if (!g_frame_ready) return;
+  if (!g_display_off) g_canvas->pushSprite(0, 0);
+  g_frame_ready = false;
+}
+#endif
 
 // Se llama al principio de hardwareInit(): el reset de la pantalla (G3) reinicia tambien
 // el AW9523B y el PI4IOE5V6408, que se configuran despues.
@@ -548,6 +597,15 @@ extern "C" uint8_t set_hardware_pwm(uint8_t, float, float);
 void hardwareInit() {
   // Primero la pantalla: su reset (G3) reinicia tambien los expansores
   displayInit();
+
+#if defined(MBTCP_ETHERNET)
+  // W5500 en el StamPLC-Bus (CS G11), en el bus SPI de la pantalla (SCK G7, MISO G9,
+  // MOSI G8), como el StamPLC PoE de M5Stack, con la libreria WIZnet. Sin RST ni INT.
+  // La pantalla ya inicio este mismo SPI de Arduino (SPI.begin() entonces no hace nada).
+  // El firmware hace despues Ethernet.begin() con la MAC y la IP del proyecto.
+  SPI.begin(7, 9, 8, -1);
+  Ethernet.init(11);
+#endif
 
   // RS485 (conector PWR-485): RX G39, TX G0. La direccion (G46) la maneja el firmware
   // con MBSERIAL_TXPIN. Se fija aqui porque el firmware abre Serial1 sin indicar pines.
@@ -668,4 +726,7 @@ void updateOutputBuffers() {
   updateRelays();
   updateLed();
   applyRtcSet();
+#if defined(MBTCP_ETHERNET)
+  displayPushFrame();
+#endif
 }

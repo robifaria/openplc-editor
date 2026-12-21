@@ -257,7 +257,8 @@
       }
     ],
     "networkInterfaces": [
-      "Wi-Fi"
+      "Wi-Fi",
+      "Ethernet"
     ],
     "serialPorts": [
       "Serial",
