@@ -20,7 +20,7 @@ This fork of [OpenPLC Editor](https://github.com/Autonomy-Logic/openplc-editor) 
 | Modbus TCP server over Wi-Fi (read and write) | ✅ tested |
 | Board sensors: temperature, supply voltage, IO socket current | ✅ tested |
 | Wi-Fi signal strength (dBm) as an analog input | ✅ tested |
-| RTC: read the time, set it over Modbus, backup battery low flag | ✅ tested |
+| RTC: read the time, set it over Modbus or automatically by NTP (Wi-Fi), backup battery low flag | ✅ tested |
 | Status display (time, Wi-Fi, IP, inputs, relays, sensors) | ✅ tested |
 | Display on/off from the program or Modbus | ✅ tested |
 | Modbus RTU server over RS485 (PWR-485), together with Modbus TCP | ✅ tested |
@@ -83,6 +83,7 @@ below −85 the link becomes unreliable.
 | Time | `%IW3` | `HHMM` as a number (`UINT`): 1205 = 12:05 |
 | Weekday | `%IW4` | 1 = Monday … 7 = Sunday |
 | Backup battery low | `%IX1.4` | 1 = backup cell below about 2.4 V (see below) |
+| NTP synced | `%IX1.5` | 1 = the time came from NTP within the last 3 hours (see [Setting the RTC](#setting-the-rtc)) |
 | Set time, high word | `%QW0` | See [Setting the RTC](#setting-the-rtc) |
 | Set time, low word | `%QW1` | |
 
@@ -174,7 +175,7 @@ The ESP32-S3 only supports **2.4 GHz** Wi-Fi. For a wired connection, see
 | Coils (FC 01 / 05) | 0 – 3 | Relays 1–4 |
 | Coils (FC 01 / 05) | 4 – 6 | LED red, green, blue |
 | Coils (FC 01 / 05) | 7 | Display off (1 = off) |
-| Discrete inputs (FC 02) | 11 – 12 | RTC valid, RTC backup battery low |
+| Discrete inputs (FC 02) | 11 – 13 | RTC valid, RTC backup battery low, NTP synced |
 | Input registers (FC 04) | 0 – 2 | Temperature, supply voltage, IO socket current |
 | Input registers (FC 04) | 3 – 4 | RTC time (`HHMM`), weekday (1 = Monday … 7 = Sunday) |
 | Input registers (FC 04) | 5 | Wi-Fi signal in dBm, signed (see below) |
@@ -277,7 +278,26 @@ programmed normally with the bus connected.
 
 ## Setting the RTC
 
-The RTC is set over Modbus TCP, so the Wi-Fi setup above is needed.
+**Automatically, over NTP.** With Wi-Fi connected and Internet access, the board takes the
+time from `pool.ntp.org` (or `time.google.com`) when it connects and then every hour, and
+writes it to the RTC as local time, daylight saving time included. Nothing to set up beyond
+the time zone. `%IX1.5` (discrete input 13) reads 1 while the last sync is under 3 hours old.
+
+The time zone is `STAMPLC_TZ` in the board's `define` list in `hals.json`, as a POSIX TZ
+string. It comes set for Spain (mainland):
+
+```json
+"STAMPLC_TZ \"CET-1CEST,M3.5.0,M10.5.0/3\""
+```
+
+Other examples: `GMT0BST,M3.5.0/1,M10.5.0` (UK), `EST5EDT,M3.2.0,M11.1.0` (US Eastern),
+`<-03>3` (Argentina), `UTC0`. Restart the editor after changing it. The servers can be
+changed by adding `STAMPLC_NTP_SERVER1` and `STAMPLC_NTP_SERVER2` the same way.
+
+NTP works over Wi-Fi only, not over Ethernet yet. Without it, set the RTC over Modbus as
+below; the RTC keeps the time when the board is unplugged.
+
+**Over Modbus TCP**, for example when there is no Internet access:
 
 **With the script.** [`tools/stamplc/set_rtc_time.py`](tools/stamplc/set_rtc_time.py)
 sends your computer's local time and reads it back from the board. It needs only Python 3:
@@ -304,8 +324,8 @@ OK
 The board writes the RTC on the next scan, sets RTC valid to 1 and resets both registers to
 0. Values outside 2000–2099 are ignored. The program must not write `%QW0` or `%QW1`.
 
-The RTC stores local time and does not handle daylight saving time: set it again after each
-change.
+The RTC stores local time. Without NTP it does not follow daylight saving time: set it again
+after each change. With NTP, a time set over Modbus is overwritten at the next sync.
 
 ## Status display
 
@@ -340,8 +360,8 @@ kept high). The backlight is P7 of the PI4IOE5V6408 (active low).
 
 | File | Purpose |
 |---|---|
-| `src/backend/shared/firmware/hals.json` | Board entry `M5Stack StamPLC` (core `esp32:esp32`, FQBN options `CDCOnBoot=cdc`, `USBMode=hwcdc`, `FlashSize=8M`, `PartitionScheme=default_8MB`); UARTs `Serial` and `Serial1`, RS485 enable pin `Serial1: 46`; network interfaces `Wi-Fi` and `Ethernet` |
-| `resources/sources/hal/stamplc.cpp` | Hardware layer over I2C: AW9523B (inputs, relays), PI4IOE5V6408 (buttons, RGB LED), LM75B and INA226 (sensors), RX8130CE (RTC and backup charging), ST7789V2 status display (M5GFX); RS485 pins of `Serial1`; W5500 on the StamPLC-Bus (chip select, link state; with Ethernet the display image is sent from the PLC task so it never meets the W5500 on the bus) |
+| `src/backend/shared/firmware/hals.json` | Board entry `M5Stack StamPLC` (core `esp32:esp32`, FQBN options `CDCOnBoot=cdc`, `USBMode=hwcdc`, `FlashSize=8M`, `PartitionScheme=default_8MB`); UARTs `Serial` and `Serial1`, RS485 enable pin `Serial1: 46`; network interfaces `Wi-Fi` and `Ethernet`; time zone `STAMPLC_TZ` |
+| `resources/sources/hal/stamplc.cpp` | Hardware layer over I2C: AW9523B (inputs, relays), PI4IOE5V6408 (buttons, RGB LED), LM75B and INA226 (sensors), RX8130CE (RTC and backup charging, NTP sync), ST7789V2 status display (M5GFX); RS485 pins of `Serial1`; W5500 on the StamPLC-Bus (chip select, link state; with Ethernet the display image is sent from the PLC task so it never meets the W5500 on the bus) |
 | `src/backend/shared/packages/arduino-dependencies.ts` | Adds `M5GFX@0.3.1` to the libraries the editor installs at startup |
 | `resources/sources/Baremetal/modbus_tcp.cpp` | Fix for any ESP32 board with an SPI Ethernet module: with no MAC in the project, use one derived from the chip's factory MAC instead of an invalid one (with which DHCP never answers) |
 | `tools/stamplc/set_rtc_time.py` | Sets the RTC from a computer over Modbus TCP |

@@ -148,7 +148,8 @@
     "define": [
       "STAMPLC_I2C_SDA 13",
       "STAMPLC_I2C_SCL 15",
-      "STAMPLC_AW9523_ADDR 0x59"
+      "STAMPLC_AW9523_ADDR 0x59",
+      "STAMPLC_TZ \"CET-1CEST,M3.5.0,M10.5.0/3\""
     ],
     "capabilities": {
       "pinMapping": true,

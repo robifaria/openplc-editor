@@ -2,6 +2,8 @@
 #include <stdint.h>
 #include <Wire.h>
 #include <WiFi.h>
+#include <time.h>
+#include <esp_sntp.h>
 #include <M5GFX.h>
 #include <lgfx/v1/panel/Panel_ST7789.hpp>
 #include "Arduino.h"
@@ -39,6 +41,19 @@ extern "C" {
 // GPIO38 = interruptor de alimentación del LED RGB (Stamp-S3A), activo en alto
 #ifndef STAMPLC_RGB_PWR
 #define STAMPLC_RGB_PWR 38
+#endif
+
+// Zona horaria del RTC (formato POSIX TZ) y servidores NTP. hals.json fija la zona.
+#ifndef STAMPLC_TZ
+#define STAMPLC_TZ "UTC0"
+#endif
+
+#ifndef STAMPLC_NTP_SERVER1
+#define STAMPLC_NTP_SERVER1 "pool.ntp.org"
+#endif
+
+#ifndef STAMPLC_NTP_SERVER2
+#define STAMPLC_NTP_SERVER2 "time.google.com"
 #endif
 
 namespace {
@@ -284,6 +299,33 @@ void civilFromDays(int32_t z, int32_t &y, uint32_t &m, uint32_t &d) {
   if (m <= 2) y += 1;
 }
 
+// Graba fecha y hora local en el RTC y borra VLF. wday0: 0 = domingo ... 6 = sabado.
+bool rtcWrite(int32_t year, uint32_t month, uint32_t day, uint8_t wday0,
+              uint32_t hour, uint32_t minute, uint32_t second) {
+  if (year < 2000 || year > 2099) {
+    Serial.println("[HAL:StamPLC] Hora fuera de rango (2000-2099): no se graba el RTC");
+    return false;
+  }
+  Wire.beginTransmission(RX8130_ADDR);
+  Wire.write(RX8130_REG_SEC);
+  Wire.write(binToBcd(static_cast<uint8_t>(second)));
+  Wire.write(binToBcd(static_cast<uint8_t>(minute)));
+  Wire.write(binToBcd(static_cast<uint8_t>(hour)));
+  Wire.write(static_cast<uint8_t>(1U << wday0));
+  Wire.write(binToBcd(static_cast<uint8_t>(day)));
+  Wire.write(binToBcd(static_cast<uint8_t>(month)));
+  Wire.write(binToBcd(static_cast<uint8_t>(year - 2000)));
+  if (Wire.endTransmission(true) != 0) {
+    Serial.println("[HAL:StamPLC] Fallo de escritura I2C en el RTC");
+    return false;
+  }
+  uint8_t flag = 0;
+  if (i2cReadReg(RX8130_ADDR, RX8130_REG_FLAG, flag)) {
+    i2cWriteReg(RX8130_ADDR, RX8130_REG_FLAG, static_cast<uint8_t>(flag & ~RX8130_FLAG_VLF));
+  }
+  return true;
+}
+
 // %QW0 (alta) + %QW1 (baja) = segundos desde 2000-01-01 00:00:00 en hora local.
 // Al recibir un valor distinto de 0 se graba el RTC y los dos registros vuelven a 0.
 void applyRtcSet() {
@@ -298,31 +340,43 @@ void applyRtcSet() {
   civilFromDays(static_cast<int32_t>(days) + 10957, year, month, day);  // 10957 dias de 1970 a 2000
   const uint8_t wday0 = static_cast<uint8_t>((6 + days) % 7);           // 2000-01-01 fue sabado
 
-  if (year >= 2000 && year <= 2099) {
-    Wire.beginTransmission(RX8130_ADDR);
-    Wire.write(RX8130_REG_SEC);
-    Wire.write(binToBcd(static_cast<uint8_t>(rem % 60)));
-    Wire.write(binToBcd(static_cast<uint8_t>((rem % 3600) / 60)));
-    Wire.write(binToBcd(static_cast<uint8_t>(rem / 3600)));
-    Wire.write(static_cast<uint8_t>(1U << wday0));
-    Wire.write(binToBcd(static_cast<uint8_t>(day)));
-    Wire.write(binToBcd(static_cast<uint8_t>(month)));
-    Wire.write(binToBcd(static_cast<uint8_t>(year - 2000)));
-    if (Wire.endTransmission(true) == 0) {
-      uint8_t flag = 0;
-      if (i2cReadReg(RX8130_ADDR, RX8130_REG_FLAG, flag)) {
-        i2cWriteReg(RX8130_ADDR, RX8130_REG_FLAG, static_cast<uint8_t>(flag & ~RX8130_FLAG_VLF));
-      }
-    } else {
-      Serial.println("[HAL:StamPLC] Fallo de escritura I2C en el RTC");
-    }
-  } else {
-    Serial.println("[HAL:StamPLC] Hora fuera de rango (2000-2099): no se graba el RTC");
-  }
+  rtcWrite(year, month, day, wday0, rem / 3600, (rem % 3600) / 60, rem % 60);
 
   *int_output[0] = 0;
   *int_output[1] = 0;
   g_sensors_read_once = false;  // releer el RTC en el siguiente ciclo
+}
+
+// --- Hora por NTP (solo con Wi-Fi), grabada en el RTC en hora local (STAMPLC_TZ) ---
+// El cliente SNTP del ESP32 pide la hora al conectar y despues cada hora. El aviso llega
+// desde la tarea de red; la grabacion por I2C se hace aqui, en la tarea del PLC.
+constexpr uint32_t NTP_VALID_MS = 3UL * 3600UL * 1000UL;  // %IX1.5: sincronizada hace < 3 h
+volatile bool g_ntp_new = false;
+bool g_ntp_started = false;
+bool g_ntp_ever = false;
+uint32_t g_ntp_last_ms = 0;
+bool g_ntp_synced = false;  // %IX1.5
+
+void ntpOnSync(struct timeval *) { g_ntp_new = true; }
+
+void ntpUpdate(uint32_t now) {
+  if (!g_ntp_started && WiFi.status() == WL_CONNECTED) {
+    sntp_set_time_sync_notification_cb(ntpOnSync);
+    configTzTime(STAMPLC_TZ, STAMPLC_NTP_SERVER1, STAMPLC_NTP_SERVER2);
+    g_ntp_started = true;
+  }
+  if (g_ntp_new) {
+    g_ntp_new = false;
+    const time_t t = time(nullptr);
+    struct tm lt;
+    localtime_r(&t, &lt);
+    if (rtcWrite(lt.tm_year + 1900, lt.tm_mon + 1, lt.tm_mday, static_cast<uint8_t>(lt.tm_wday),
+                 lt.tm_hour, lt.tm_min, lt.tm_sec)) {
+      g_ntp_ever = true;
+      g_ntp_last_ms = now;
+    }
+  }
+  g_ntp_synced = g_ntp_ever && (now - g_ntp_last_ms) < NTP_VALID_MS;
 }
 
 void readSensors() {
@@ -348,6 +402,7 @@ void readSensors() {
   g_eth_link = Ethernet.linkStatus() == LinkON;
   g_eth_ip   = static_cast<uint32_t>(Ethernet.localIP());
 #endif
+  ntpUpdate(now);
   readRtc();
 }
 
@@ -716,6 +771,8 @@ void updateInputBuffers() {
   if (bool_input[1][3] != nullptr) *bool_input[1][3] = g_rtc_ok ? 1 : 0;
   // %IX1.4: bateria de respaldo del RTC baja
   if (bool_input[1][4] != nullptr) *bool_input[1][4] = g_rtc_bat_low ? 1 : 0;
+  // %IX1.5: hora sincronizada por NTP en las ultimas 3 h
+  if (bool_input[1][5] != nullptr) *bool_input[1][5] = g_ntp_synced ? 1 : 0;
   if (int_input[3] != nullptr) *int_input[3] = g_rtc_hhmm;
   if (int_input[4] != nullptr) *int_input[4] = g_rtc_wday;
   // --- Wi-Fi: %IW5 senal en dBm, entero con signo (0 = sin conexion) ---
