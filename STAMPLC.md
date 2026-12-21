@@ -25,6 +25,7 @@ This fork of [OpenPLC Editor](https://github.com/Autonomy-Logic/openplc-editor) 
 | Display on/off from the program or Modbus | ✅ tested |
 | Modbus RTU server over RS485 (PWR-485), together with Modbus TCP | ✅ tested |
 | Modbus TCP over Ethernet with a W5500 module on the StamPLC-Bus | ✅ tested |
+| DS18B20 temperature probe (1-Wire) on PORT.C | ✅ tested |
 | CAN, microSD | ❌ not implemented yet |
 
 Inputs and relays were checked with a multimeter on the relay contacts.
@@ -75,6 +76,15 @@ The current uses a 10 mΩ shunt (0.25 mA per step) and is truncated to whole mA.
 As a rough guide: −55 dBm or better is excellent, down to −67 good, down to −75 fair, and
 below −85 the link becomes unreliable.
 
+**DS18B20 probe on PORT.C (optional): read every second**
+
+| Signal | IEC address | Unit | Notes |
+|---|---|---|---|
+| Probe OK | `%IX1.6` | | 1 = the probe answers |
+| Temperature | `%IW6` | 0.1 °C (`INT`) | 184 = 18.4 °C. Keeps the last good reading while the probe does not answer |
+
+See [DS18B20 temperature probe](#ds18b20-temperature-probe).
+
 **RTC RX8130CE (`0x32`): read every 500 ms**
 
 | Signal | IEC address | Notes |
@@ -124,10 +134,12 @@ add a short `TON` (30–50 ms) in the program as debounce.
    | Pin | Type | Address |
    |---|---|---|
    | 0 … 7 | Digital Input | `%IX0.0` … `%IX0.7` |
-   | 20 … 24 | Digital Input | `%IX1.0` … `%IX1.4` |
+   | 20 … 25 | Digital Input | `%IX1.0` … `%IX1.5` |
+   | 26 | Digital Input | `%IX1.6` (only with the DS18B20 probe) |
    | 10 … 13 | Digital Output | `%QX0.0` … `%QX0.3` |
    | 14 … 17 | Digital Output | `%QX0.4` … `%QX0.7` |
    | 30 … 35 | Analog Input | `%IW0` … `%IW5` |
+   | 36 | Analog Input | `%IW6` (only with the DS18B20 probe) |
    | 40 … 41 | Analog Output | `%QW0` … `%QW1` |
 
    The pin numbers are only labels (the HAL uses the channel index). Pin numbers must be
@@ -176,12 +188,14 @@ The ESP32-S3 only supports **2.4 GHz** Wi-Fi. For a wired connection, see
 | Coils (FC 01 / 05) | 4 – 6 | LED red, green, blue |
 | Coils (FC 01 / 05) | 7 | Display off (1 = off) |
 | Discrete inputs (FC 02) | 11 – 13 | RTC valid, RTC backup battery low, NTP synced |
+| Discrete inputs (FC 02) | 14 | DS18B20 probe OK |
 | Input registers (FC 04) | 0 – 2 | Temperature, supply voltage, IO socket current |
 | Input registers (FC 04) | 3 – 4 | RTC time (`HHMM`), weekday (1 = Monday … 7 = Sunday) |
 | Input registers (FC 04) | 5 | Wi-Fi signal in dBm, signed (see below) |
+| Input registers (FC 04) | 6 | DS18B20 temperature in 0.1 °C, signed |
 | Holding registers (FC 16) | 0 – 1 | Set the RTC (see below) |
 
-Registers 0 (temperature), 2 (current) and 5 (Wi-Fi signal) are signed 16-bit values. A
+Registers 0 (temperature), 2 (current), 5 (Wi-Fi signal) and 6 (DS18B20) are signed 16-bit values. A
 client that reads them as unsigned shows a negative value as 65536 plus that value: −73 dBm
 reads 65463. Set the client to signed 16-bit (`INT16`) or subtract 65536 from any value of
 32768 or more.
@@ -242,6 +256,30 @@ be used for a DHCP reservation. A `"mac_address": "02:12:34:56:78:9A"` entry in 
 - The display shows `Eth`: green = connected with an address, orange = cable but no
   address, grey = no cable (`Sin cable`).
 - The Arduino `Ethernet` library (WIZnet) is installed by the editor; nothing to add.
+
+## DS18B20 temperature probe
+
+A DS18B20 1-Wire probe can be connected to **PORT.C** (the blue Grove connector):
+
+| Probe | PORT.C wire | GPIO |
+|---|---|---|
+| VDD / VCC | **white** | G4 (the HAL drives it high: 3.3 V) |
+| DQ / data | yellow | G5 |
+| GND | black | GND |
+| — | red (5 V) | **not connected**: cut and insulate it |
+
+The Grove connectors only carry 5 V, and the usual probe boards have a pull-up resistor
+from data to VCC: powered at 5 V, they would put 5 V on an ESP32 pin. Powering the probe
+from G4 keeps everything at 3.3 V (a DS18B20 draws at most 1.5 mA). Use a board with a
+pull-up (4.7 kΩ is standard; 10 kΩ works for short wires), or add one between DQ and VDD.
+
+The probe is enabled when the pin mapping reaches `%IW6` (7 or more analog inputs) or
+`%IX1.6` (15 or more digital inputs), see [Getting started](#getting-started). Otherwise its
+code is left out of the firmware and G4 and G5 are not touched, so PORT.C stays free for
+other uses. Only one probe is read (the first one found on the bus). It is read every
+second without stopping the PLC scan; if it stops answering, `%IX1.6` goes to 0 and the
+HAL looks for it again every 5 s. The `OneWire` and `DallasTemperature` libraries are
+installed by the editor.
 
 ## Modbus RTU over RS485
 
@@ -366,7 +404,7 @@ the SPI bus (CS G10, kept high). The backlight is P7 of the PI4IOE5V6408 (active
 | File | Purpose |
 |---|---|
 | `src/backend/shared/firmware/hals.json` | Board entry `M5Stack StamPLC` (core `esp32:esp32`, FQBN options `CDCOnBoot=cdc`, `USBMode=hwcdc`, `FlashSize=8M`, `PartitionScheme=default_8MB`); UARTs `Serial` and `Serial1`, RS485 enable pin `Serial1: 46`; network interfaces `Wi-Fi` and `Ethernet`; time zone `STAMPLC_TZ` |
-| `resources/sources/hal/stamplc.cpp` | Hardware layer over I2C: AW9523B (inputs, relays), PI4IOE5V6408 (buttons, RGB LED), LM75B and INA226 (sensors), RX8130CE (RTC and backup charging, NTP sync), ST7789V2 status display (M5GFX); RS485 pins of `Serial1`; W5500 on the StamPLC-Bus (chip select, link state; with Ethernet the display image is sent from the PLC task so it never meets the W5500 on the bus) |
+| `resources/sources/hal/stamplc.cpp` | Hardware layer over I2C: AW9523B (inputs, relays), PI4IOE5V6408 (buttons, RGB LED), LM75B and INA226 (sensors), RX8130CE (RTC and backup charging, NTP sync), DS18B20 on PORT.C, ST7789V2 status display (M5GFX); RS485 pins of `Serial1`; W5500 on the StamPLC-Bus (chip select, link state; with Ethernet the display image is sent from the PLC task so it never meets the W5500 on the bus) |
 | `src/backend/shared/packages/arduino-dependencies.ts` | Adds `M5GFX@0.3.1` to the libraries the editor installs at startup |
 | `resources/sources/Baremetal/modbus_tcp.cpp` | Fix for any ESP32 board with an SPI Ethernet module: with no MAC in the project, use one derived from the chip's factory MAC instead of an invalid one (with which DHCP never answers) |
 | `tools/stamplc/set_rtc_time.py` | Sets the RTC from a computer over Modbus TCP |

@@ -4,6 +4,8 @@
 #include <WiFi.h>
 #include <time.h>
 #include <esp_sntp.h>
+#include <OneWire.h>
+#include <DallasTemperature.h>
 #include <M5GFX.h>
 #include <lgfx/v1/panel/Panel_ST7789.hpp>
 #include "Arduino.h"
@@ -54,6 +56,22 @@ extern "C" {
 
 #ifndef STAMPLC_NTP_SERVER2
 #define STAMPLC_NTP_SERVER2 "time.google.com"
+#endif
+
+// Sonda DS18B20 en el PORT.C: datos G5, alimentacion G4 (3,3 V)
+#ifndef STAMPLC_1WIRE_PIN
+#define STAMPLC_1WIRE_PIN 5
+#endif
+
+#ifndef STAMPLC_1WIRE_PWR_PIN
+#define STAMPLC_1WIRE_PWR_PIN 4
+#endif
+
+// La sonda se activa si el pin mapping llega a %IW6 (7 o mas entradas analogicas) o a
+// %IX1.6 (15 o mas digitales). Si no, no se incluye y G4/G5 no se tocan.
+#if (defined(NUM_ANALOG_INPUT) && NUM_ANALOG_INPUT >= 7) || \
+    (defined(NUM_DISCRETE_INPUT) && NUM_DISCRETE_INPUT >= 15)
+#define STAMPLC_USE_DS18B20
 #endif
 
 namespace {
@@ -379,6 +397,61 @@ void ntpUpdate(uint32_t now) {
   g_ntp_synced = g_ntp_ever && (now - g_ntp_last_ms) < NTP_VALID_MS;
 }
 
+// --- Sonda DS18B20 (1-Wire) en el PORT.C: %IW6 (0,1 C) y %IX1.6 (sonda OK) ---
+// Solo si el pin mapping llega a %IW6 o %IX1.6 (STAMPLC_USE_DS18B20). G4 alimenta la sonda
+// a 3,3 V para que su pull-up no lleve 5 V al ESP32. Sin bloquear: se pide la conversion
+// y se lee en la siguiente vuelta (12 bits = 750 ms).
+constexpr uint32_t DS_PERIOD_MS = 1000;
+constexpr uint32_t DS_RETRY_MS  = 5000;  // sin sonda: volver a buscarla
+OneWire g_ow;
+DallasTemperature g_ds(&g_ow);
+#if defined(STAMPLC_USE_DS18B20)
+constexpr bool g_ds_enabled = true;
+#else
+constexpr bool g_ds_enabled = false;  // el compilador descarta el codigo de la sonda
+#endif
+bool g_ds_present = false;
+bool g_ds_tried = false;
+bool g_ds_ok = false;          // %IX1.6
+int16_t g_ds_temp_dc = 0;      // %IW6: ultima lectura buena
+uint32_t g_ds_last_ms = 0;
+
+void ds18b20Init() {
+  if (!g_ds_enabled) return;
+  pinMode(STAMPLC_1WIRE_PWR_PIN, OUTPUT);
+  digitalWrite(STAMPLC_1WIRE_PWR_PIN, HIGH);
+  delay(5);
+  g_ow.begin(STAMPLC_1WIRE_PIN);
+}
+
+void ds18b20Update(uint32_t now) {
+  if (!g_ds_enabled) return;
+  if (!g_ds_present) {
+    if (g_ds_tried && now - g_ds_last_ms < DS_RETRY_MS) return;
+    g_ds_tried = true;
+    g_ds_last_ms = now;
+    g_ds_ok = false;
+    g_ds.begin();
+    if (g_ds.getDeviceCount() == 0) return;
+    g_ds.setResolution(12);
+    g_ds.setWaitForConversion(false);
+    g_ds.requestTemperatures();
+    g_ds_present = true;
+    return;
+  }
+  if (now - g_ds_last_ms < DS_PERIOD_MS) return;
+  g_ds_last_ms = now;
+  const float t = g_ds.getTempCByIndex(0);
+  if (t == DEVICE_DISCONNECTED_C) {
+    g_ds_ok = false;
+    g_ds_present = false;  // buscarla de nuevo dentro de 5 s
+    return;
+  }
+  g_ds_temp_dc = static_cast<int16_t>(lroundf(t * 10.0f));
+  g_ds_ok = true;
+  g_ds.requestTemperatures();
+}
+
 void readSensors() {
   const uint32_t now = millis();
   if (g_sensors_read_once && (now - g_last_sensor_ms) < SENSOR_PERIOD_MS) return;
@@ -403,6 +476,7 @@ void readSensors() {
   g_eth_ip   = static_cast<uint32_t>(Ethernet.localIP());
 #endif
   ntpUpdate(now);
+  ds18b20Update(now);
   readRtc();
 }
 
@@ -682,6 +756,7 @@ void hardwareInit() {
 
   Wire.begin(STAMPLC_I2C_SDA, STAMPLC_I2C_SCL);
 
+  ds18b20Init();
   rtcInit();
 
   // --- AW9523B ---
@@ -780,6 +855,9 @@ void updateInputBuffers() {
   if (bool_input[1][4] != nullptr) *bool_input[1][4] = g_rtc_bat_low ? 1 : 0;
   // %IX1.5: hora sincronizada por NTP en las ultimas 3 h
   if (bool_input[1][5] != nullptr) *bool_input[1][5] = g_ntp_synced ? 1 : 0;
+  // --- Sonda DS18B20: %IX1.6 responde, %IW6 temperatura (0,1 C, entero con signo) ---
+  if (bool_input[1][6] != nullptr) *bool_input[1][6] = g_ds_ok ? 1 : 0;
+  if (int_input[6] != nullptr) *int_input[6] = static_cast<IEC_UINT>(g_ds_temp_dc);
   if (int_input[3] != nullptr) *int_input[3] = g_rtc_hhmm;
   if (int_input[4] != nullptr) *int_input[4] = g_rtc_wday;
   // --- Wi-Fi: %IW5 senal en dBm, entero con signo (0 = sin conexion) ---
