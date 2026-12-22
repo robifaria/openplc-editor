@@ -25,6 +25,7 @@ This fork of [OpenPLC Editor](https://github.com/Autonomy-Logic/openplc-editor) 
 | Display on/off from the program or Modbus | ✅ tested |
 | Modbus RTU server over RS485 (PWR-485), together with Modbus TCP | ✅ tested |
 | Modbus TCP over Ethernet with a W5500 module on the StamPLC-Bus | ✅ tested |
+| Automatic choice at start-up: Ethernet if the W5500 has a cable, otherwise Wi-Fi | ✅ tested |
 | DS18B20 temperature probe (1-Wire) on PORT.C | ✅ tested |
 | CAN, microSD | ❌ not implemented yet |
 
@@ -227,7 +228,26 @@ The module's 3.3V, RST and INT pins stay unconnected. Use the 5V pin only if the
 has its own 3.3 V regulator (the usual blue W5500 boards do); otherwise power it from 3.3 V.
 The W5500 shares the SPI bus with the display.
 
-**Project settings:** as for Wi-Fi, in `devices/configuration.json` (both places), but with
+**Automatic (default): Wi-Fi, or Ethernet when there is a cable.** With the project on
+**Wi-Fi** (see [Modbus TCP over Wi-Fi](#modbus-tcp-over-wi-fi)), the board checks at
+start-up whether a W5500 is on the bus and has a cable:
+
+| At start-up | Result |
+|---|---|
+| No W5500 on the bus | Wi-Fi (about half a second later than without this option) |
+| W5500, no cable | Wi-Fi, after waiting up to 3 s for a link |
+| W5500 and cable | Ethernet: DHCP (up to 10 s) or the project's fixed address; Wi-Fi if no address comes |
+
+The choice is made only at start-up: plugging or unplugging the cable later changes
+nothing until the next restart. The display shows `Eth` or `Wi-Fi` accordingly. Over
+Ethernet there is no NTP (the RTC keeps its time; NTP comes back on the next start-up over
+Wi-Fi) and input register 5 (Wi-Fi signal) reads 0. Modbus addresses are the same.
+
+This comes from `MBTCP_WIFI_ETH_AUTO` in the board's `define` list in `hals.json`; remove it
+to use Wi-Fi only. The waits can be changed by adding `MBTCP_AUTO_LINK_MS` and
+`MBTCP_AUTO_DHCP_MS` (milliseconds) the same way.
+
+**Ethernet only:** in `devices/configuration.json` (both places), set
 `"interface": "Ethernet"`:
 
 ```json
@@ -249,13 +269,17 @@ be used for a DHCP reservation. A `"mac_address": "02:12:34:56:78:9A"` entry in 
 
 **Notes:**
 
-- The address is requested once, at start-up. Without a cable or a DHCP server, the board
-  waits up to 60 s and then runs without network until the next restart. A fixed address
+- With `"interface": "Ethernet"`, the address is requested once, at start-up. Without a
+  cable or a DHCP server, the board waits up to 60 s and then runs without network until
+  the next restart (the automatic mode above falls back to Wi-Fi instead). A fixed address
   (`"enable_dhcp": false` with `ip_address`, `gateway`, `subnet` and `dns`) avoids the wait
   (not tested yet).
 - The display shows `Eth`: green = connected with an address, orange = cable but no
   address, grey = no cable (`Sin cable`).
 - The Arduino `Ethernet` library (WIZnet) is installed by the editor; nothing to add.
+- The display's current reading (IO socket) includes the module: a W5500 board draws
+  about 130 mA from `5V OUT`.
+- Uploading from the editor works with the module connected.
 
 ## DS18B20 temperature probe
 
@@ -403,10 +427,11 @@ the SPI bus (CS G10, kept high). The backlight is P7 of the PI4IOE5V6408 (active
 
 | File | Purpose |
 |---|---|
-| `src/backend/shared/firmware/hals.json` | Board entry `M5Stack StamPLC` (core `esp32:esp32`, FQBN options `CDCOnBoot=cdc`, `USBMode=hwcdc`, `FlashSize=8M`, `PartitionScheme=default_8MB`); UARTs `Serial` and `Serial1`, RS485 enable pin `Serial1: 46`; network interfaces `Wi-Fi` and `Ethernet`; time zone `STAMPLC_TZ` |
+| `src/backend/shared/firmware/hals.json` | Board entry `M5Stack StamPLC` (core `esp32:esp32`, FQBN options `CDCOnBoot=cdc`, `USBMode=hwcdc`, `FlashSize=8M`, `PartitionScheme=default_8MB`); UARTs `Serial` and `Serial1`, RS485 enable pin `Serial1: 46`; network interfaces `Wi-Fi` and `Ethernet`; time zone `STAMPLC_TZ`; automatic Ethernet `MBTCP_WIFI_ETH_AUTO` |
 | `resources/sources/hal/stamplc.cpp` | Hardware layer over I2C: AW9523B (inputs, relays), PI4IOE5V6408 (buttons, RGB LED), LM75B and INA226 (sensors), RX8130CE (RTC and backup charging, NTP sync), DS18B20 on PORT.C, ST7789V2 status display (M5GFX); RS485 pins of `Serial1`; W5500 on the StamPLC-Bus (chip select, link state; with Ethernet the display image is sent from the PLC task so it never meets the W5500 on the bus) |
 | `src/backend/shared/packages/arduino-dependencies.ts` | Adds `M5GFX@0.3.1` to the libraries the editor installs at startup |
-| `resources/sources/Baremetal/modbus_tcp.cpp` | Fix for any ESP32 board with an SPI Ethernet module: with no MAC in the project, use one derived from the chip's factory MAC instead of an invalid one (with which DHCP never answers) |
+| `resources/sources/Baremetal/modbus_tcp.h` | Board option `MBTCP_WIFI_ETH_AUTO`: builds Wi-Fi and the WIZnet Ethernet library together (generic boards only) |
+| `resources/sources/Baremetal/modbus_tcp.cpp` | With `MBTCP_WIFI_ETH_AUTO`: at start-up use the SPI Ethernet module if it has a cable, otherwise Wi-Fi; the Modbus TCP server listens on the one chosen. Fix for any ESP32 board with an SPI Ethernet module: with no MAC in the project, use one derived from the chip's factory MAC instead of an invalid one (with which DHCP never answers) |
 | `tools/stamplc/set_rtc_time.py` | Sets the RTC from a computer over Modbus TCP |
 | `src/backend/shared/hardware/board-info-resolver.ts` | Passes `defaultSerial`, `platformOptions`, `networkInterfaces`, `serialPorts` and `rs485FixedPins` from `hals.json` boards to the build |
 | `src/backend/editor/hardware/hardware-module.ts`, `types.ts` | Forward the same fields to the editor screens (board list) |

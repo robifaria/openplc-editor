@@ -7,7 +7,7 @@ modbus_tcp.cpp - Modbus TCP transport (Ethernet / WiFi / ESP ETH)
 #include <string.h>       // memset -- wiping a discarded frame
 
 #include "modbus_tcp.h"
-#if defined(MBTCP_ETHERNET) && defined(ARDUINO_ARCH_ESP32)
+#if (defined(MBTCP_ETHERNET) || defined(MBTCP_AUTO_ETH)) && defined(ARDUINO_ARCH_ESP32)
     #include <esp_mac.h>
 #endif
 #include "modbus_pdu.h"   // process_mbpacket
@@ -37,6 +37,13 @@ modbus_tcp.cpp - Modbus TCP transport (Ethernet / WiFi / ESP ETH)
 #endif
 #endif
 
+#if defined(MBTCP_AUTO_ETH)
+    bool mbtcp_on_ethernet = false;
+    #if defined(MB_TCP_ACTIVE)
+        EthernetServer mb_server_eth(MBTCP_PORT);
+    #endif
+#endif
+
 #if defined(MBTCP_WIFI) && defined(MB_TCP_ACTIVE)
     WiFiServer mb_server(MBTCP_PORT);
     uint8_t mb_mbap[MBAP_SIZE];
@@ -49,6 +56,60 @@ modbus_tcp.cpp - Modbus TCP transport (Ethernet / WiFi / ESP ETH)
 // to live under MBTCP, so a project that enabled the network without serving
 // Modbus TCP compiled a firmware that never configured the interface -- fine on
 // a USB board, fatal on one reached only over Ethernet.
+#if defined(OPLC_NET_ENABLED) && defined(MBTCP_AUTO_ETH)
+#ifndef MBTCP_AUTO_LINK_MS
+    #define MBTCP_AUTO_LINK_MS 3000    // wait this long for a cable
+#endif
+#ifndef MBTCP_AUTO_DHCP_MS
+    #define MBTCP_AUTO_DHCP_MS 10000   // and this long for a DHCP lease
+#endif
+// Use the SPI Ethernet module if it is there and has a cable. True when the link is up
+// over Ethernet; false to fall back to Wi-Fi. With no module the probe fails at once.
+static bool mbtcp_try_ethernet(uint8_t *mac, uint8_t *ip, uint8_t *dns, uint8_t *gateway, uint8_t *subnet)
+{
+    #ifdef MBTCP_ETH_CS
+        Ethernet.init(MBTCP_ETH_CS);
+    #endif
+    EthernetLinkStatus link = Ethernet.linkStatus();   // also probes the chip
+    if (Ethernet.hardwareStatus() == EthernetNoHardware) return false;
+    const uint32_t t0 = millis();
+    while (link != LinkON && millis() - t0 < MBTCP_AUTO_LINK_MS)
+    {
+        delay(100);
+        link = Ethernet.linkStatus();
+    }
+    if (link != LinkON) return false;
+
+    #if defined(ARDUINO_ARCH_ESP32)
+        // Same default MAC as the Ethernet route when the project sets none.
+        static const uint8_t cfg_mac[] = { MBTCP_MAC };
+        static uint8_t esp_mac[6];
+        if (sizeof(cfg_mac) < 6) {
+            uint8_t base_mac[6];
+            esp_efuse_mac_get_default(base_mac);
+            esp_derive_local_mac(esp_mac, base_mac);
+            mac = esp_mac;
+        }
+    #endif
+
+    if (ip == NULL)
+    {
+        if (!Ethernet.begin(mac, MBTCP_AUTO_DHCP_MS, 4000)) return false;
+    }
+    else if (dns == NULL)
+        Ethernet.begin(mac, IPAddress(ip));
+    else if (gateway == NULL)
+        Ethernet.begin(mac, IPAddress(ip), IPAddress(dns));
+    else if (subnet == NULL)
+        Ethernet.begin(mac, IPAddress(ip), IPAddress(dns), IPAddress(gateway));
+    else
+        Ethernet.begin(mac, IPAddress(ip), IPAddress(dns), IPAddress(gateway), IPAddress(subnet));
+
+    mbtcp_on_ethernet = true;
+    return true;
+}
+#endif
+
 #if defined(OPLC_NET_ENABLED)
 void mbconfig_ethernet_iface(uint8_t *mac, uint8_t *ip, uint8_t *dns, uint8_t *gateway, uint8_t *subnet)
 {
@@ -104,6 +165,9 @@ void mbconfig_ethernet_iface(uint8_t *mac, uint8_t *ip, uint8_t *dns, uint8_t *g
 
     #endif
     #ifdef MBTCP_WIFI
+        #if defined(MBTCP_AUTO_ETH)
+            if (mbtcp_try_ethernet(mac, ip, dns, gateway, subnet)) return;
+        #endif
         #if defined(BOARD_ESP8266) || defined(BOARD_ESP32)
             if (ip != NULL && gateway != NULL && subnet != NULL && dns != NULL)
             {
@@ -154,8 +218,108 @@ void mbtcp_server_begin(void)
     #if defined(MBTCP_WIFI) && (defined(BOARD_ESP8266) || defined(BOARD_ESP32))
         mb_server.setNoDelay(true);
     #endif
+    #if defined(MBTCP_AUTO_ETH)
+        if (mbtcp_on_ethernet)
+        {
+            mb_server_eth.begin();
+            return;
+        }
+    #endif
     mb_server.begin();
 }
+
+#if defined(MBTCP_AUTO_ETH)
+// The generic block of handle_tcp() for any client type, so the Ethernet client of the
+// automatic mode is served by the same code as the Wi-Fi one.
+template <class C>
+static void serve_client(C &client)
+{
+    if (client)
+    {
+        if (client.connected())
+        {
+            int i = 0;
+            while (client.available())
+            {
+                mb_mbap[i] = client.read();
+                i++;
+                if (i==MBAP_SIZE) break;  //MBAP has 6 bytes (we use UnitID as SlaveID)
+            }
+
+            mb_frame_len = mb_mbap[4] << 8 | mb_mbap[5];
+
+            if (mb_mbap[2] !=0 || mb_mbap[3] !=0) return;   //Not a MODBUSIP packet
+            // Smallest legal frame is [unit][fc] = 2. The old floor of 6 was
+            // the minimum for a standard DATA request ([unit][fc][addr:2]
+            // [qty:2]), so it silently dropped any request SHORTER than that
+            // before process_mbpacket() ever saw it:
+            //
+            //   0x41 debug-info   len 2  dropped
+            //   0x46 status       len 2  dropped  (run/stop state + switch)
+            //   0x47 version      len 2  dropped
+            //   0x48 board id     len 2  dropped  (Connect's verification)
+            //   0x4b run/stop     len 3  dropped  (the Stop/Run button)
+            //   0x44 get-list     len 4+3n  passed
+            //   0x45 md5          len 6     passed
+            //
+            // Which is why this went unnoticed for so long: a debug SESSION
+            // only uses 0x44 and 0x45, so debugging over Modbus TCP worked
+            // fine, while Connect and run/stop over TCP could never work. The
+            // floor predates the split of the ModbusSlave monolith (it was in
+            // there twice, verbatim) and was harmless until function codes
+            // with no payload were introduced.
+            //
+            // Per-FC shape is validated in process_mbpacket(); over TCP the
+            // MBAP length is authoritative, there being no CRC to check.
+            if (mb_frame_len < 2 || mb_frame_len > MAX_MB_FRAME) return;      //Packet is too small or too big
+
+            i = 0;
+            while (client.available())
+            {
+                mb_frame[i] = client.read();
+                i++;
+                if (i==mb_frame_len || i==MAX_MB_FRAME) break;
+            }
+
+            //Safety check - discard packages that lie about their size
+            if (i != mb_frame_len)
+            {
+                // Wipe what the liar wrote. The bytes are already in
+                // mb_frame, and process_mbpacket() dispatches on the buffer
+                // rather than on the read length, so leaving them let a
+                // SHORT follow-up frame execute on this frame's operands —
+                // which is how a rejected frame carrying the 0x4C magic
+                // could arm a later bare reboot request. There is a
+                // per-FC length guard in process_mbpacket() now too; this
+                // is the other half, so no stale operand survives the
+                // request that carried it.
+                memset(mb_frame, 0, i);
+                mb_frame_len = 0;
+                return;
+            }
+
+            //Process packet and write back
+            process_mbpacket();
+            //Calculate packet length for MBAP header (mb_frame_len + 1)
+            mb_mbap[4] = (mb_frame_len) >> 8;
+            mb_mbap[5] = (mb_frame_len) & 0x00FF;
+
+            uint8_t sendbuffer[mb_frame_len + MBAP_SIZE];
+
+            //MBAP
+            for (i = 0 ; i < MBAP_SIZE ; i++)
+                sendbuffer[i] = mb_mbap[i];
+
+            //PDU Frame
+            for (i = 0 ; i < mb_frame_len ; i++)
+                sendbuffer[i+MBAP_SIZE] = mb_frame[i];
+
+            //Write back
+            client.write(sendbuffer, mb_frame_len + MBAP_SIZE);
+        }
+    }
+}
+#endif
 
 void handle_tcp()
 {
@@ -165,6 +329,15 @@ void handle_tcp()
         #else
             EthernetClient client = mb_server.available();
         #endif
+    #endif
+
+    #if defined(MBTCP_AUTO_ETH)
+        if (mbtcp_on_ethernet)
+        {
+            EthernetClient eth_client = mb_server_eth.available();
+            serve_client(eth_client);
+            return;
+        }
     #endif
 
     #if defined(MBTCP_WIFI) && !defined(BOARD_ESP8266) && !defined(BOARD_ESP32)

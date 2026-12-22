@@ -66,6 +66,16 @@ back — no knowledge of the function-code set.
 #endif
 #endif
 
+// Wi-Fi with an SPI Ethernet module preferred when it has a cable at start-up: board
+// option MBTCP_WIFI_ETH_AUTO, project interface Wi-Fi. Both stacks are built and
+// mbconfig_ethernet_iface() picks one. Generic (WIZnet) boards only.
+#if defined(MBTCP_WIFI) && defined(MBTCP_WIFI_ETH_AUTO) && !defined(BOARD_ESP32) && \
+    !defined(BOARD_ESP8266)
+    #define MBTCP_AUTO_ETH
+    #include <Ethernet.h>
+    extern bool mbtcp_on_ethernet;   // true when the link came up over Ethernet
+#endif
+
 #if defined(MBTCP_ETHERNET) && defined(MB_TCP_ACTIVE)
 #ifdef BOARD_ESP32
     extern WiFiServer mb_server;
