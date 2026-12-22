@@ -159,9 +159,25 @@ The ESP32-S3 only supports **2.4 GHz** Wi-Fi. For a wired connection, see
 1. In the project, **+ → Server**, protocol **Modbus/TCP**. Enable it and set
    **Transport** to **Modbus RTU and TCP** (keeps Modbus over USB as a fallback). Port 502.
 
-2. The editor has no network form for `hals.json` boards, so add the Wi-Fi settings to the
-   project's `devices/configuration.json` by hand, **with the editor closed**. They go in
-   both `vendorScreenData` and `vendorScreenDataByBoard["M5Stack StamPLC"]`:
+2. The editor has no network form for `hals.json` boards. With the **editor closed**, run
+   the helper script from the fork on the project folder:
+
+   ```bash
+   python3 tools/stamplc/set_network.py ~/path/to/your/project
+   ```
+
+   It shows the current settings, lists the 2.4 GHz networks the computer sees (on Linux
+   with `nmcli`), asks for the network, the password (typed twice, one `*` per character,
+   with an option to show it) and DHCP or a fixed address, and writes them to the project's
+   `devices/configuration.json`, keeping a backup of the previous file. `--show` only shows
+   the current settings. Use the same script to change network later, or to switch between
+   Wi-Fi and Ethernet.
+
+   The backups (`configuration.json.<date>.bak`) contain the password too: delete them, or
+   add `*.bak` to the project's `.gitignore`.
+
+   By hand, the settings go in both `vendorScreenData` and
+   `vendorScreenDataByBoard["M5Stack StamPLC"]`:
 
    ```json
    "network": {
@@ -349,7 +365,9 @@ saving time included. It tries, in this order:
 2. `pool.ntp.org`;
 3. `time.google.com`.
 
-A server that does not answer within a couple of seconds is skipped. Nothing to set up
+A server that does not answer within a couple of seconds is skipped. Some routers serve
+the time on one network and not on another (for example an isolated IoT network whose
+firewall blocks access to the router): the board then simply uses the next server. Nothing to set up
 beyond the time zone. `%IX1.5` (discrete input 13) reads 1 while the last sync is under
 3 hours old. Over Wi-Fi this is the ESP32's own SNTP client; over Ethernet the HAL sends the
 NTP request through the W5500 without stopping the PLC scan (if all three fail, it tries
@@ -443,6 +461,7 @@ the SPI bus (CS G10, kept high). The backlight is P7 of the PI4IOE5V6408 (active
 | `src/backend/shared/packages/arduino-dependencies.ts` | Adds `M5GFX@0.3.1` to the libraries the editor installs at startup |
 | `resources/sources/Baremetal/modbus_tcp.h` | Board option `MBTCP_WIFI_ETH_AUTO`: builds Wi-Fi and the WIZnet Ethernet library together (generic boards only) |
 | `resources/sources/Baremetal/modbus_tcp.cpp` | With `MBTCP_WIFI_ETH_AUTO`: at start-up use the SPI Ethernet module if it has a cable, otherwise Wi-Fi; the Modbus TCP server listens on the one chosen. Fix for any ESP32 board with an SPI Ethernet module: with no MAC in the project, use one derived from the chip's factory MAC instead of an invalid one (with which DHCP never answers) |
+| `tools/stamplc/set_network.py` | Sets the project's network (Wi-Fi or Ethernet, DHCP or fixed address) in `devices/configuration.json` |
 | `tools/stamplc/set_rtc_time.py` | Sets the RTC from a computer over Modbus TCP |
 | `src/backend/shared/hardware/board-info-resolver.ts` | Passes `defaultSerial`, `platformOptions`, `networkInterfaces`, `serialPorts` and `rs485FixedPins` from `hals.json` boards to the build |
 | `src/backend/editor/hardware/hardware-module.ts`, `types.ts` | Forward the same fields to the editor screens (board list) |
