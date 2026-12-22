@@ -27,6 +27,8 @@ This fork of [OpenPLC Editor](https://github.com/Autonomy-Logic/openplc-editor) 
 | Modbus TCP over Ethernet with a W5500 module on the StamPLC-Bus | ✅ tested |
 | Automatic choice at start-up: Ethernet if the W5500 has a cable, otherwise Wi-Fi | ✅ tested |
 | DS18B20 temperature probe (1-Wire) on PORT.C | ✅ tested |
+| RUN / STOP from the editor (Start/Stop PLC) or over Modbus, shown on the display | ✅ tested |
+| Secure program upload over Wi-Fi (OTA), only in STOP | ✅ tested |
 | CAN, microSD | ❌ not implemented yet |
 
 Inputs and relays were checked with a multimeter on the relay contacts.
@@ -321,6 +323,59 @@ second without stopping the PLC scan; if it stops answering, `%IX1.6` goes to 0 
 HAL looks for it again every 5 s. The `OneWire` and `DallasTemperature` libraries are
 installed by the editor.
 
+## RUN / STOP and upload over Wi-Fi (OTA)
+
+**RUN / STOP.** The OpenPLC runtime has a real STOP state: the program does not run, all
+outputs (relays, LED, `%QW`) are kept at 0 every scan, inputs are still read and IEC timers
+are frozen. Going back to RUN restarts the program from its initial values (retained
+variables keep theirs). The state is changed with:
+
+- the editor: **Stop PLC** / **Start PLC** while connected to the board (USB or Modbus TCP);
+- any Modbus client, with OpenPLC's function code `0x4B` (`[0x4B][0]` = STOP,
+  `[0x4B][1]` = RUN); `0x46` reports it. `upload_ota.py` uses them.
+
+A coil cannot be used for this: in STOP the runtime clears every coil each scan. After a
+power cycle or a restart the StamPLC always starts in RUN. The display shows the state.
+
+**Upload over Wi-Fi.** The firmware accepts uploads on TCP port 3232, but **only while
+the PLC is in STOP and connected by Wi-Fi** (the server works on the ESP32's own network
+stack, not on the W5500: on Ethernet, upload by USB). The computer opens the connection,
+in the same direction as Modbus, so it also works when the StamPLC is on an isolated IoT
+network that cannot open connections towards the computer (the usual ESP32 tool,
+`espota.py`, needs the board to connect back, and such networks block it).
+
+Security: the password is the project's Wi-Fi password, and it **never travels**. Both
+sides prove they know it by challenge-response: a key is derived from it with
+PBKDF2-HMAC-SHA256 (10 000 iterations, salt from the board's MAC), each session uses fresh
+random numbers from both ends, and the request is signed with HMAC-SHA256 together with
+the firmware's SHA-256. The firmware travels **encrypted** with a key valid for that session
+only (it contains the Wi-Fi password). The StamPLC checks the SHA-256 before accepting the
+image, so a firmware modified on the way is rejected and nothing is changed. Three wrong
+passwords in a row lock OTA for a minute. With no Wi-Fi password (open network) OTA stays
+off. Remember that Modbus TCP itself has no password: anyone who reaches port 502 can put
+the PLC in STOP, which is why the StamPLC belongs on an isolated network. They still cannot
+change its program without the password.
+
+The upload is received in a separate task on core 0, so the PLC keeps scanning (in STOP)
+meanwhile. When it is complete and checked, the board restarts with the new program, in
+RUN. If it is interrupted, the old program stays.
+
+The first firmware with OTA has to be uploaded by USB. From then on:
+
+1. Compile the project in the editor (no need to upload).
+2. Run the script with the StamPLC's IP (shown on its screen) and the project folder:
+
+   ```bash
+   python3 tools/stamplc/upload_ota.py 192.168.1.50 ~/path/to/your/project
+   ```
+
+   It shows the firmware the editor compiled (size and time), asks the PLC for its state
+   and, if it is in RUN, offers to stop it (`--yes` does not ask). Then it sends the
+   firmware and waits for the board to come back in RUN. It needs only Python 3.
+
+To leave OTA out of the firmware, add `STAMPLC_NO_OTA` to the board's `define` list in
+`hals.json`.
+
 ## Modbus RTU over RS485
 
 The StamPLC has an RS485 transceiver on board (SIT3088) on the orange **PWR-485** connector.
@@ -426,7 +481,7 @@ firmware itself, not by the PLC program, and refreshes every 500 ms:
 | Line | Content |
 |---|---|
 | Header | RTC time and weekday (`--:--` if the RTC is not valid), network (`Wi-Fi` or `Eth`): green = connected, orange = connecting / no address, grey = off or no cable |
-| 2 | IP address, `Conectando...`, `Sin red` (Wi-Fi) or `Sin cable` (Ethernet) |
+| 2 | IP address, `Conectando...`, `Sin red` (Wi-Fi) or `Sin cable` (Ethernet); on the right the PLC state: `RUN` (green), `STOP` (red) or `OTA nn%` (orange) during an upload over Wi-Fi |
 | IN | Inputs 1–8, green = active |
 | OUT | Relays 1–4, red = on |
 | Bottom | Board temperature, supply voltage, IO socket current |
@@ -457,11 +512,12 @@ the SPI bus (CS G10, kept high). The backlight is P7 of the PI4IOE5V6408 (active
 | File | Purpose |
 |---|---|
 | `src/backend/shared/firmware/hals.json` | Board entry `M5Stack StamPLC` (core `esp32:esp32`, FQBN options `CDCOnBoot=cdc`, `USBMode=hwcdc`, `FlashSize=8M`, `PartitionScheme=default_8MB`); UARTs `Serial` and `Serial1`, RS485 enable pin `Serial1: 46`; network interfaces `Wi-Fi` and `Ethernet`; time zone `STAMPLC_TZ`; automatic Ethernet `MBTCP_WIFI_ETH_AUTO` |
-| `resources/sources/hal/stamplc.cpp` | Hardware layer over I2C: AW9523B (inputs, relays), PI4IOE5V6408 (buttons, RGB LED), LM75B and INA226 (sensors), RX8130CE (RTC and backup charging, NTP sync over Wi-Fi or the W5500), DS18B20 on PORT.C, ST7789V2 status display (M5GFX); RS485 pins of `Serial1`; W5500 on the StamPLC-Bus (chip select, link state; with Ethernet the display image is sent from the PLC task so it never meets the W5500 on the bus) |
+| `resources/sources/hal/stamplc.cpp` | Hardware layer over I2C: AW9523B (inputs, relays), PI4IOE5V6408 (buttons, RGB LED), LM75B and INA226 (sensors), RX8130CE (RTC and backup charging, NTP sync over Wi-Fi or the W5500), DS18B20 on PORT.C, ST7789V2 status display (M5GFX) with the RUN/STOP state; secure OTA over Wi-Fi (own protocol: challenge-response, encrypted transfer, SHA-256 check; only in STOP); RS485 pins of `Serial1`; W5500 on the StamPLC-Bus (chip select, link state; with Ethernet the display image is sent from the PLC task so it never meets the W5500 on the bus) |
 | `src/backend/shared/packages/arduino-dependencies.ts` | Adds `M5GFX@0.3.1` to the libraries the editor installs at startup |
 | `resources/sources/Baremetal/modbus_tcp.h` | Board option `MBTCP_WIFI_ETH_AUTO`: builds Wi-Fi and the WIZnet Ethernet library together (generic boards only) |
 | `resources/sources/Baremetal/modbus_tcp.cpp` | With `MBTCP_WIFI_ETH_AUTO`: at start-up use the SPI Ethernet module if it has a cable, otherwise Wi-Fi; the Modbus TCP server listens on the one chosen. Fix for any ESP32 board with an SPI Ethernet module: with no MAC in the project, use one derived from the chip's factory MAC instead of an invalid one (with which DHCP never answers) |
 | `tools/stamplc/set_network.py` | Sets the project's network (Wi-Fi or Ethernet, DHCP or fixed address) in `devices/configuration.json` |
+| `tools/stamplc/upload_ota.py` | Uploads the compiled program over Wi-Fi (OTA): stops the PLC over Modbus TCP, sends the firmware encrypted and authenticated, waits for the restart |
 | `tools/stamplc/set_rtc_time.py` | Sets the RTC from a computer over Modbus TCP |
 | `src/backend/shared/hardware/board-info-resolver.ts` | Passes `defaultSerial`, `platformOptions`, `networkInterfaces`, `serialPorts` and `rs485FixedPins` from `hals.json` boards to the build |
 | `src/backend/editor/hardware/hardware-module.ts`, `types.ts` | Forward the same fields to the editor screens (board list) |

@@ -39,6 +39,19 @@ extern "C" {
 #include "openplc.h"
 }
 
+// OTA por Wi-Fi: subir el firmware por red con tools/stamplc/upload_ota.py. Solo con el PLC
+// en STOP y conectado por Wi-Fi (el servidor va sobre la pila de red del ESP32, no sobre el
+// W5500). La contrasena es la del Wi-Fi del proyecto. STAMPLC_NO_OTA la quita del firmware.
+#if defined(MBTCP_WIFI) && defined(MBTCP_PWD) && !defined(STAMPLC_NO_OTA)
+#define STAMPLC_OTA
+#include <Update.h>
+#include <esp_random.h>
+#include <esp_mac.h>
+#endif
+#if defined(STAMPLC_OTA)
+volatile int8_t g_ota_pct = -1;      // -1 sin subida; 0..100 durante la subida
+#endif
+
 #ifndef STAMPLC_I2C_SDA
 #define STAMPLC_I2C_SDA 13
 #endif
@@ -729,6 +742,25 @@ void drawStatus(LovyanGFX &g) {
     g.drawString(wifi_off ? no_net : "Conectando...", 4, 31);
   }
 
+  // Estado del PLC a la derecha de la IP: RUN (verde), STOP (rojo) u OTA nn% (naranja)
+  g.setTextDatum(lgfx::textdatum_t::middle_right);
+#if defined(STAMPLC_OTA)
+  const int ota_pct = g_ota_pct;
+  if (ota_pct >= 0) {
+    snprintf(buf, sizeof(buf), "OTA %d%%", ota_pct);
+    g.setTextColor(COL_ORANGE, COL_BLACK);
+    g.drawString(buf, w - 4, 31);
+  } else
+#endif
+  if (runtime_get_plc_state() == PLC_STATE_RUNNING) {
+    g.setTextColor(COL_GREEN, COL_BLACK);
+    g.drawString("RUN", w - 4, 31);
+  } else {
+    g.setTextColor(COL_RED, COL_BLACK);
+    g.drawString("STOP", w - 4, 31);
+  }
+  g.setTextDatum(lgfx::textdatum_t::middle_left);
+
   // Entradas (verde) y reles (rojo)
   const uint8_t in_bits  = g_in_bits;
   const uint8_t out_bits = g_out_p0_cache;
@@ -846,6 +878,346 @@ void displayStartTask() {
   // Nucleo 0, prioridad baja: no interfiere con el ciclo del PLC (nucleo 1)
   xTaskCreatePinnedToCore(displayTask, "stamplc_lcd", 6144, nullptr, 1, nullptr, 0);
 }
+
+#if defined(STAMPLC_OTA)
+// Ganchos del servidor OTA hacia la placa y el runtime
+static void otaRandom(uint8_t *buf, size_t n) { esp_fill_random(buf, n); }
+static bool otaPlcStopped() { return runtime_get_plc_state() == PLC_STATE_STOPPED; }
+static void otaRestart() { ESP.restart(); }
+
+// --- Criptografia de la OTA: SHA-256, HMAC-SHA256 y PBKDF2 (FIPS 180-4, RFC 2104, RFC 8018).
+// Propia y sin dependencias, porque la interfaz de mbedTLS cambia entre versiones del nucleo.
+struct OtaSha256 {
+  uint32_t h[8];
+  uint8_t buf[64];
+  uint64_t len;
+  uint8_t used;
+};
+
+static inline uint32_t otaRor(uint32_t x, int n) { return (x >> n) | (x << (32 - n)); }
+
+static void otaShaBlock(OtaSha256 &s, const uint8_t *p) {
+  static const uint32_t K[64] = {
+      0x428a2f98, 0x71374491, 0xb5c0fbcf, 0xe9b5dba5, 0x3956c25b, 0x59f111f1, 0x923f82a4, 0xab1c5ed5,
+      0xd807aa98, 0x12835b01, 0x243185be, 0x550c7dc3, 0x72be5d74, 0x80deb1fe, 0x9bdc06a7, 0xc19bf174,
+      0xe49b69c1, 0xefbe4786, 0x0fc19dc6, 0x240ca1cc, 0x2de92c6f, 0x4a7484aa, 0x5cb0a9dc, 0x76f988da,
+      0x983e5152, 0xa831c66d, 0xb00327c8, 0xbf597fc7, 0xc6e00bf3, 0xd5a79147, 0x06ca6351, 0x14292967,
+      0x27b70a85, 0x2e1b2138, 0x4d2c6dfc, 0x53380d13, 0x650a7354, 0x766a0abb, 0x81c2c92e, 0x92722c85,
+      0xa2bfe8a1, 0xa81a664b, 0xc24b8b70, 0xc76c51a3, 0xd192e819, 0xd6990624, 0xf40e3585, 0x106aa070,
+      0x19a4c116, 0x1e376c08, 0x2748774c, 0x34b0bcb5, 0x391c0cb3, 0x4ed8aa4a, 0x5b9cca4f, 0x682e6ff3,
+      0x748f82ee, 0x78a5636f, 0x84c87814, 0x8cc70208, 0x90befffa, 0xa4506ceb, 0xbef9a3f7, 0xc67178f2};
+  uint32_t w[64];
+  for (int i = 0; i < 16; ++i) {
+    w[i] = (uint32_t)p[4 * i] << 24 | (uint32_t)p[4 * i + 1] << 16 | (uint32_t)p[4 * i + 2] << 8 | p[4 * i + 3];
+  }
+  for (int i = 16; i < 64; ++i) {
+    const uint32_t s0 = otaRor(w[i - 15], 7) ^ otaRor(w[i - 15], 18) ^ (w[i - 15] >> 3);
+    const uint32_t s1 = otaRor(w[i - 2], 17) ^ otaRor(w[i - 2], 19) ^ (w[i - 2] >> 10);
+    w[i] = w[i - 16] + s0 + w[i - 7] + s1;
+  }
+  uint32_t a = s.h[0], b = s.h[1], c = s.h[2], d = s.h[3], e = s.h[4], f = s.h[5], g = s.h[6], hh = s.h[7];
+  for (int i = 0; i < 64; ++i) {
+    const uint32_t t1 = hh + (otaRor(e, 6) ^ otaRor(e, 11) ^ otaRor(e, 25)) + ((e & f) ^ (~e & g)) + K[i] + w[i];
+    const uint32_t t2 = (otaRor(a, 2) ^ otaRor(a, 13) ^ otaRor(a, 22)) + ((a & b) ^ (a & c) ^ (b & c));
+    hh = g; g = f; f = e; e = d + t1; d = c; c = b; b = a; a = t1 + t2;
+  }
+  s.h[0] += a; s.h[1] += b; s.h[2] += c; s.h[3] += d;
+  s.h[4] += e; s.h[5] += f; s.h[6] += g; s.h[7] += hh;
+}
+
+static void otaShaInit(OtaSha256 &s) {
+  static const uint32_t H0[8] = {0x6a09e667, 0xbb67ae85, 0x3c6ef372, 0xa54ff53a,
+                                 0x510e527f, 0x9b05688c, 0x1f83d9ab, 0x5be0cd19};
+  memcpy(s.h, H0, sizeof(H0));
+  s.len = 0;
+  s.used = 0;
+}
+
+static void otaShaAdd(OtaSha256 &s, const uint8_t *p, size_t n) {
+  s.len += n;
+  while (n) {
+    if (s.used == 0 && n >= 64) {  // bloques enteros sin copiar
+      otaShaBlock(s, p);
+      p += 64; n -= 64;
+      continue;
+    }
+    const size_t take = (64 - s.used) < n ? (64 - s.used) : n;
+    memcpy(s.buf + s.used, p, take);
+    s.used += take; p += take; n -= take;
+    if (s.used == 64) { otaShaBlock(s, s.buf); s.used = 0; }
+  }
+}
+
+static void otaShaEnd(OtaSha256 &s, uint8_t out[32]) {
+  const uint64_t bits = s.len * 8;
+  uint8_t pad = 0x80;
+  otaShaAdd(s, &pad, 1);
+  pad = 0;
+  while (s.used != 56) otaShaAdd(s, &pad, 1);
+  uint8_t lenb[8];
+  for (int i = 0; i < 8; ++i) lenb[i] = (uint8_t)(bits >> (56 - 8 * i));
+  otaShaAdd(s, lenb, 8);
+  for (int i = 0; i < 8; ++i) {
+    out[4 * i] = s.h[i] >> 24; out[4 * i + 1] = s.h[i] >> 16;
+    out[4 * i + 2] = s.h[i] >> 8; out[4 * i + 3] = s.h[i];
+  }
+}
+
+// HMAC-SHA256 con la clave ya preparada (estados interno y externo), para no repetir el trabajo
+struct OtaHmacKey {
+  OtaSha256 in, out;
+};
+
+static void otaHmacKey(OtaHmacKey &k, const uint8_t *key, size_t n) {
+  uint8_t kb[64] = {0};
+  if (n > 64) {
+    OtaSha256 s; otaShaInit(s); otaShaAdd(s, key, n); otaShaEnd(s, kb);
+  } else {
+    memcpy(kb, key, n);
+  }
+  uint8_t pad[64];
+  for (int i = 0; i < 64; ++i) pad[i] = kb[i] ^ 0x36;
+  otaShaInit(k.in); otaShaAdd(k.in, pad, 64);
+  for (int i = 0; i < 64; ++i) pad[i] = kb[i] ^ 0x5c;
+  otaShaInit(k.out); otaShaAdd(k.out, pad, 64);
+}
+
+// HMAC de la concatenacion de hasta tres trozos
+static void otaHmac(const OtaHmacKey &k, const uint8_t *a, size_t an, const uint8_t *b, size_t bn,
+                    const uint8_t *c, size_t cn, uint8_t out[32]) {
+  OtaSha256 s = k.in;
+  if (an) otaShaAdd(s, a, an);
+  if (bn) otaShaAdd(s, b, bn);
+  if (cn) otaShaAdd(s, c, cn);
+  uint8_t inner[32];
+  otaShaEnd(s, inner);
+  s = k.out;
+  otaShaAdd(s, inner, 32);
+  otaShaEnd(s, out);
+}
+
+// PBKDF2-HMAC-SHA256 con una salida de 32 bytes (un solo bloque)
+static void otaPbkdf2(const char *pwd, const uint8_t *salt, size_t salt_n, uint32_t iters, uint8_t out[32]) {
+  OtaHmacKey k;
+  otaHmacKey(k, (const uint8_t *)pwd, strlen(pwd));
+  const uint8_t one[4] = {0, 0, 0, 1};
+  uint8_t u[32];
+  otaHmac(k, salt, salt_n, one, 4, nullptr, 0, u);
+  memcpy(out, u, 32);
+  for (uint32_t i = 1; i < iters; ++i) {
+    otaHmac(k, u, 32, nullptr, 0, nullptr, 0, u);
+    for (int j = 0; j < 32; ++j) out[j] ^= u[j];
+  }
+}
+
+// Comparacion en tiempo constante
+static bool otaEqual(const uint8_t *a, const uint8_t *b, size_t n) {
+  uint8_t d = 0;
+  for (size_t i = 0; i < n; ++i) d |= a[i] ^ b[i];
+  return d == 0;
+}
+
+// --- Servidor OTA (protocolo propio, TCP 3232). Lo abre el ordenador hacia el PLC, en el mismo
+// sentido que Modbus, asi funciona tambien en redes IoT que no dejan salir conexiones.
+//
+//  PLC -> PC  hola:   "SOTA" | ver=1 | sal[16] | nonce[32]
+//  PC -> PLC  orden:  tamano u32 BE | sha256(firmware)[32] | cnonce[16]
+//                     | HMAC(K, "AUTH" | nonce | cnonce | tamano | sha256)[32]
+//  PLC -> PC  estado: 1 byte; si es 0, ademas HMAC(K, "DEV" | nonce | cnonce)[32]
+//  PC -> PLC  firmware cifrado: byte i XOR flujo, flujo = HMAC(Ke, n BE32) para n = 0, 1, ...
+//             con Ke = HMAC(K, "ENC" | nonce | cnonce)
+//  PLC -> PC  estado final: 1 byte; si es 0 se reinicia con el programa nuevo
+//
+//  K = PBKDF2-HMAC-SHA256(contrasena del Wi-Fi, sal, 10000). La contrasena no viaja, cada
+//  sesion usa nonces nuevos (una respuesta capturada no vale para otra) y la firma va atada
+//  al sha256 del firmware, que el PLC comprueba al final antes de aceptarlo.
+constexpr uint16_t OTA_PORT        = 3232;
+constexpr uint32_t OTA_ITERATIONS  = 10000;
+constexpr uint32_t OTA_IO_TIMEOUT  = 10000;  // ms sin datos -> se aborta
+constexpr uint8_t  OTA_MAX_FAILS   = 3;      // contrasenas malas seguidas...
+constexpr uint32_t OTA_LOCKOUT_MS  = 60000;  // ...y queda bloqueada este tiempo
+
+enum : uint8_t {
+  OTA_OK = 0, OTA_ERR_AUTH = 1, OTA_ERR_LOCKED = 2, OTA_ERR_RUN = 3, OTA_ERR_SIZE = 4,
+  OTA_ERR_TIMEOUT = 5, OTA_ERR_HASH = 6, OTA_ERR_FLASH = 7
+};
+
+static uint8_t g_ota_salt[16];
+static uint8_t g_ota_key[32];
+static bool g_ota_key_ready = false;
+static uint8_t g_ota_fails = 0;
+static uint32_t g_ota_locked_until = 0;
+
+static void otaPutBe32(uint8_t *p, uint32_t v) {
+  p[0] = v >> 24; p[1] = v >> 16; p[2] = v >> 8; p[3] = v;
+}
+
+// Lee exactamente n bytes o falla si pasan OTA_IO_TIMEOUT ms sin recibir nada
+template <class C> static bool otaRead(C &c, uint8_t *buf, size_t n) {
+  uint32_t last = millis();
+  size_t got = 0;
+  while (got < n) {
+    const int avail = c.available();
+    if (avail > 0) {
+      const size_t want = (size_t)avail < (n - got) ? (size_t)avail : (n - got);
+      const int r = c.read(buf + got, want);
+      if (r > 0) { got += r; last = millis(); continue; }
+    }
+    if (!c.connected() && c.available() <= 0) return false;
+    if (millis() - last > OTA_IO_TIMEOUT) return false;
+    delay(2);
+  }
+  return true;
+}
+
+template <class C> static void otaSession(C &c, const char *password) {
+  // Clave derivada: se calcula una vez (unos cientos de ms) y se guarda
+  if (!g_ota_key_ready) {
+    otaPbkdf2(password, g_ota_salt, sizeof(g_ota_salt), OTA_ITERATIONS, g_ota_key);
+    g_ota_key_ready = true;
+  }
+  OtaHmacKey key;
+  otaHmacKey(key, g_ota_key, sizeof(g_ota_key));
+
+  uint8_t hello[53];
+  memcpy(hello, "SOTA", 4);
+  hello[4] = 1;
+  memcpy(hello + 5, g_ota_salt, 16);
+  uint8_t *nonce = hello + 21;
+  otaRandom(nonce, 32);
+  c.write(hello, sizeof(hello));
+
+  uint8_t req[84];  // tamano(4) | sha(32) | cnonce(16) | tag(32)
+  if (!otaRead(c, req, sizeof(req))) return;
+  const uint32_t size = (uint32_t)req[0] << 24 | (uint32_t)req[1] << 16 | (uint32_t)req[2] << 8 | req[3];
+  const uint8_t *fw_sha = req + 4;
+  const uint8_t *cnonce = req + 36;
+  const uint8_t *tag = req + 52;
+  uint8_t nn[48];  // nonce | cnonce
+  memcpy(nn, nonce, 32);
+  memcpy(nn + 32, cnonce, 16);
+
+  uint8_t st;
+  if (g_ota_locked_until && (int32_t)(millis() - g_ota_locked_until) < 0) {
+    st = OTA_ERR_LOCKED;
+    c.write(&st, 1);
+    return;
+  }
+  g_ota_locked_until = 0;
+
+  uint8_t expect[32];
+  otaHmac(key, (const uint8_t *)"AUTH", 4, nn, 48, req, 36, expect);  // req[0..35] = tamano | sha
+  if (!otaEqual(expect, tag, 32)) {
+    if (++g_ota_fails >= OTA_MAX_FAILS) {
+      g_ota_fails = 0;
+      g_ota_locked_until = millis() + OTA_LOCKOUT_MS;
+      if (!g_ota_locked_until) g_ota_locked_until = 1;
+    }
+    st = OTA_ERR_AUTH;
+    c.write(&st, 1);
+    return;
+  }
+  g_ota_fails = 0;
+
+  if (!otaPlcStopped()) { st = OTA_ERR_RUN; c.write(&st, 1); return; }
+  if (size == 0 || !Update.begin(size, U_FLASH)) { st = OTA_ERR_SIZE; c.write(&st, 1); return; }
+
+  uint8_t resp[33];
+  resp[0] = OTA_OK;
+  otaHmac(key, (const uint8_t *)"DEV", 3, nn, 48, nullptr, 0, resp + 1);
+  c.write(resp, sizeof(resp));
+
+  uint8_t ke[32];
+  otaHmac(key, (const uint8_t *)"ENC", 3, nn, 48, nullptr, 0, ke);
+  OtaHmacKey kenc;
+  otaHmacKey(kenc, ke, sizeof(ke));
+
+  OtaSha256 sha;
+  otaShaInit(sha);
+  static uint8_t buf[1024];  // multiplo de 32: cada bloque de flujo cae entero en un trozo
+  uint8_t stream[32];
+  uint32_t done = 0, counter = 0;
+  st = OTA_OK;
+  g_ota_pct = 0;
+  while (done < size) {
+    const size_t n = (size - done) < sizeof(buf) ? (size - done) : sizeof(buf);
+    if (!otaRead(c, buf, n)) { st = OTA_ERR_TIMEOUT; break; }
+    for (size_t i = 0; i < n; i += 32) {
+      uint8_t cb[4];
+      otaPutBe32(cb, counter++);
+      otaHmac(kenc, cb, 4, nullptr, 0, nullptr, 0, stream);
+      const size_t m = (n - i) < 32 ? (n - i) : 32;
+      for (size_t j = 0; j < m; ++j) buf[i + j] ^= stream[j];
+    }
+    otaShaAdd(sha, buf, n);
+    if (Update.write(buf, n) != n) { st = OTA_ERR_FLASH; break; }
+    done += n;
+    g_ota_pct = (int8_t)((uint64_t)done * 100 / size);
+  }
+
+  if (st == OTA_OK) {
+    uint8_t got_sha[32];
+    otaShaEnd(sha, got_sha);
+    if (!otaEqual(got_sha, fw_sha, 32)) st = OTA_ERR_HASH;
+    else if (!Update.end(false)) st = OTA_ERR_FLASH;  // tambien valida la imagen
+  }
+  if (st != OTA_OK) {
+    Update.abort();
+    g_ota_pct = -1;
+  }
+  c.write(&st, 1);
+  if (st == OTA_OK) {
+    delay(300);  // que el ultimo byte llegue al ordenador antes del reinicio
+    otaRestart();
+  }
+}
+
+// Tarea propia en el nucleo 0: una subida tarda unos segundos y asi el ciclo del PLC
+// (nucleo 1) no se detiene. El puerto solo esta abierto con el PLC en STOP y el Wi-Fi
+// conectado; en RUN se cierra.
+void otaTask(void *) {
+  static WiFiServer server(OTA_PORT);
+  bool listening = false;
+  for (;;) {
+    bool can = WiFi.status() == WL_CONNECTED && otaPlcStopped();
+#if defined(STAMPLC_W5500)
+    if (netIsEthernet()) can = false;
+#endif
+    if (can && !listening) {
+      server.begin();
+      listening = true;
+    } else if (!can && listening) {
+      server.end();
+      listening = false;
+    }
+    if (listening) {
+      WiFiClient client = server.accept();
+      if (client) {
+        client.setNoDelay(true);
+        otaSession(client, MBTCP_PWD);
+        client.stop();
+      }
+    }
+    vTaskDelay(pdMS_TO_TICKS(20));
+  }
+}
+
+void otaStartTask() {
+  // Sin contrasena (red abierta) no se activa: cualquiera podria cambiar el programa.
+  if (strlen(MBTCP_PWD) < 8) return;
+  // Sal de la clave: propia de cada placa, a partir de su MAC de fabrica
+  uint8_t mac[6] = {0};
+  esp_efuse_mac_get_default(mac);
+  OtaSha256 s;
+  otaShaInit(s);
+  otaShaAdd(s, (const uint8_t *)"StamPLC-OTA", 11);
+  otaShaAdd(s, mac, sizeof(mac));
+  uint8_t h[32];
+  otaShaEnd(s, h);
+  memcpy(g_ota_salt, h, sizeof(g_ota_salt));
+  xTaskCreatePinnedToCore(otaTask, "stamplc_ota", 8192, nullptr, 1, nullptr, 0);
+}
+#endif
 } // namespace
 
 uint8_t pinMask_DIN[1]  = {0};
@@ -930,6 +1302,9 @@ void hardwareInit() {
 
 #if !defined(STAMPLC_NO_DISPLAY)
   displayStartTask();
+#endif
+#if defined(STAMPLC_OTA)
+  otaStartTask();
 #endif
 }
 
