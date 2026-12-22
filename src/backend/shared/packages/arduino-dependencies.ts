@@ -24,6 +24,7 @@ export const GLOBAL_ARDUINO_LIBRARIES: readonly string[] = [
   'SAMDUE_PWM',
   'STM32_CAN',
   'STM32_PWM',
+  'VL53L0X@1.3.1',
   'WiFiNINA',
 ]
 

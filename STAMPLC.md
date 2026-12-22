@@ -29,6 +29,8 @@ This fork of [OpenPLC Editor](https://github.com/Autonomy-Logic/openplc-editor) 
 | DS18B20 temperature probe (1-Wire) on PORT.C | ✅ tested |
 | RUN / STOP from the editor (Start/Stop PLC) or over Modbus, shown on the display | ✅ tested |
 | Secure program upload over Wi-Fi (OTA), only in STOP | ✅ tested |
+| Unit ToF distance sensor (VL53L0X) on PORT.A, detected automatically, hot-pluggable | ✅ tested |
+| Display bottom line selectable from the program or Modbus (`%QW2`) | ✅ tested |
 | CAN, microSD | ❌ not implemented yet |
 
 Inputs and relays were checked with a multimeter on the relay contacts.
@@ -88,6 +90,15 @@ below −85 the link becomes unreliable.
 
 See [DS18B20 temperature probe](#ds18b20-temperature-probe).
 
+**Unit ToF on PORT.A (optional, detected automatically): about 30 measurements per second**
+
+| Signal | IEC address | Unit | Notes |
+|---|---|---|---|
+| ToF OK | `%IX1.7` | | 1 = sensor connected and the measurement is valid |
+| Distance | `%IW7` | mm (`INT`) | −1 (65535 over Modbus) with no target, out of range or no sensor |
+
+See [Unit ToF distance sensor](#unit-tof-distance-sensor).
+
 **RTC RX8130CE (`0x32`): read every 500 ms**
 
 | Signal | IEC address | Notes |
@@ -139,11 +150,14 @@ add a short `TON` (30–50 ms) in the program as debounce.
    | 0 … 7 | Digital Input | `%IX0.0` … `%IX0.7` |
    | 20 … 25 | Digital Input | `%IX1.0` … `%IX1.5` |
    | 26 | Digital Input | `%IX1.6` (only with the DS18B20 probe) |
+   | 27 | Digital Input | `%IX1.7` (only with the Unit ToF) |
    | 10 … 13 | Digital Output | `%QX0.0` … `%QX0.3` |
    | 14 … 17 | Digital Output | `%QX0.4` … `%QX0.7` |
    | 30 … 35 | Analog Input | `%IW0` … `%IW5` |
    | 36 | Analog Input | `%IW6` (only with the DS18B20 probe) |
+   | 37 | Analog Input | `%IW7` (only with the Unit ToF) |
    | 40 … 41 | Analog Output | `%QW0` … `%QW1` |
+   | 42 | Analog Output | `%QW2`: display page (optional, see [Status display](#status-display)) |
 
    The pin numbers are only labels (the HAL uses the channel index). Pin numbers must be
    unique across inputs and outputs.
@@ -323,6 +337,34 @@ second without stopping the PLC scan; if it stops answering, `%IX1.6` goes to 0 
 HAL looks for it again every 5 s. The `OneWire` and `DallasTemperature` libraries are
 installed by the editor.
 
+## Unit ToF distance sensor
+
+M5Stack's **Unit ToF** (VL53L0X laser distance sensor, 0–2 m) plugs into **PORT.A** (the red
+Grove connector) with its own cable. PORT.A is a separate I2C bus (SDA G2 yellow, SCL G1
+white, `Wire1`), so the sensor never shares the bus of the expanders, RTC and board sensors.
+Its label says 5 V: the Grove connectors give 5 V. Do not confuse it with the *ToF HAT*
+for the M5StickC, which runs at 3.3 V.
+
+Nothing has to be configured: at start-up, and every 5 s while there is none, the HAL looks
+for a device at I2C address `0x29` on PORT.A. When it answers, it starts it in continuous
+mode; the sensor measures by itself (about 33 ms per measurement) and the HAL only reads the
+last result when it is ready. All of this runs in a separate task on core 0, so the PLC scan
+never waits for the sensor. If it is unplugged, it is noticed within a second (`%IX1.7` = 0,
+`%IW7` = −1) and it is found again within 5 s of plugging it back.
+
+Add the pin mapping rows `%IX1.7` and `%IW7` (see [Getting started](#getting-started)) to use
+the values in the program or over Modbus. Because the editor assigns the addresses in row
+order, those rows also need `%IX1.6` and `%IW6`, which turn the DS18B20 code on: G4 on
+PORT.C is then driven high (3.3 V). Leave PORT.C free, or with the probe, when using them.
+
+Accuracy: about ±3 % with the default 33 ms per measurement; readings move by a few mm from
+one to the next, more below about 3 cm, on dark or small targets and in strong sunlight. To
+smooth them, average a few readings in the program. With nothing in front, or beyond about
+1.2 m in normal light (2 m in the dark), the sensor reports no target and `%IW7` is −1.
+
+The `VL53L0X` library (Pololu) is installed by the editor. To leave the sensor out of the
+firmware, add `STAMPLC_NO_TOF` to the board's `define` list in `hals.json`.
+
 ## RUN / STOP and upload over Wi-Fi (OTA)
 
 **RUN / STOP.** The OpenPLC runtime has a real STOP state: the program does not run, all
@@ -484,9 +526,23 @@ firmware itself, not by the PLC program, and refreshes every 500 ms:
 | 2 | IP address, `Conectando...`, `Sin red` (Wi-Fi) or `Sin cable` (Ethernet); on the right the PLC state: `RUN` (green), `STOP` (red) or `OTA nn%` (orange) during an upload over Wi-Fi |
 | IN | Inputs 1–8, green = active |
 | OUT | Relays 1–4, red = on |
-| Bottom | Board temperature, supply voltage, IO socket current |
+| Bottom | Selected with `%QW2` (below). By default it rotates every 4 s through: board temperature, supply voltage and IO socket current; `Sonda` and the DS18B20 temperature, when the probe is found; `Distancia` and the Unit ToF distance in mm, when the sensor is found |
 
 It runs in its own task on core 0, so it does not slow down the PLC scan (core 1).
+
+`%QW2` (holding register 2 over Modbus) selects the bottom line:
+
+| `%QW2` | Bottom line |
+|---|---|
+| 0 (default) | Rotates every 4 s through the board and whatever is connected |
+| 1 | Board: temperature, supply voltage, IO socket current |
+| 2 | DS18B20 probe (`no activada` / `sin lectura` when not available) |
+| 3 | Unit ToF distance (`no conectado` / `sin medida` when not available) |
+| 4 | Reserved (ENV-III); for now it behaves as 0 |
+
+The program can set it, for example to change page with button C, or it can be written
+over Modbus while the program does not use it. In STOP the runtime clears all outputs, so the
+screen goes back to rotating.
 
 `%QX0.7` = 1 (coil 7 over Modbus) switches the backlight off and stops drawing; back to 0,
 the screen comes on and redraws within 500 ms. The program can drive it too, for example:
@@ -512,8 +568,8 @@ the SPI bus (CS G10, kept high). The backlight is P7 of the PI4IOE5V6408 (active
 | File | Purpose |
 |---|---|
 | `src/backend/shared/firmware/hals.json` | Board entry `M5Stack StamPLC` (core `esp32:esp32`, FQBN options `CDCOnBoot=cdc`, `USBMode=hwcdc`, `FlashSize=8M`, `PartitionScheme=default_8MB`); UARTs `Serial` and `Serial1`, RS485 enable pin `Serial1: 46`; network interfaces `Wi-Fi` and `Ethernet`; time zone `STAMPLC_TZ`; automatic Ethernet `MBTCP_WIFI_ETH_AUTO` |
-| `resources/sources/hal/stamplc.cpp` | Hardware layer over I2C: AW9523B (inputs, relays), PI4IOE5V6408 (buttons, RGB LED), LM75B and INA226 (sensors), RX8130CE (RTC and backup charging, NTP sync over Wi-Fi or the W5500), DS18B20 on PORT.C, ST7789V2 status display (M5GFX) with the RUN/STOP state; secure OTA over Wi-Fi (own protocol: challenge-response, encrypted transfer, SHA-256 check; only in STOP); RS485 pins of `Serial1`; W5500 on the StamPLC-Bus (chip select, link state; with Ethernet the display image is sent from the PLC task so it never meets the W5500 on the bus) |
-| `src/backend/shared/packages/arduino-dependencies.ts` | Adds `M5GFX@0.3.1` to the libraries the editor installs at startup |
+| `resources/sources/hal/stamplc.cpp` | Hardware layer over I2C: AW9523B (inputs, relays), PI4IOE5V6408 (buttons, RGB LED), LM75B and INA226 (sensors), RX8130CE (RTC and backup charging, NTP sync over Wi-Fi or the W5500), DS18B20 on PORT.C, Unit ToF (VL53L0X) on PORT.A detected automatically, ST7789V2 status display (M5GFX) with the RUN/STOP state and a selectable bottom line; secure OTA over Wi-Fi (own protocol: challenge-response, encrypted transfer, SHA-256 check; only in STOP); RS485 pins of `Serial1`; W5500 on the StamPLC-Bus (chip select, link state; with Ethernet the display image is sent from the PLC task so it never meets the W5500 on the bus) |
+| `src/backend/shared/packages/arduino-dependencies.ts` | Adds `M5GFX@0.3.1` and `VL53L0X@1.3.1` to the libraries the editor installs at startup |
 | `resources/sources/Baremetal/modbus_tcp.h` | Board option `MBTCP_WIFI_ETH_AUTO`: builds Wi-Fi and the WIZnet Ethernet library together (generic boards only) |
 | `resources/sources/Baremetal/modbus_tcp.cpp` | With `MBTCP_WIFI_ETH_AUTO`: at start-up use the SPI Ethernet module if it has a cable, otherwise Wi-Fi; the Modbus TCP server listens on the one chosen. Fix for any ESP32 board with an SPI Ethernet module: with no MAC in the project, use one derived from the chip's factory MAC instead of an invalid one (with which DHCP never answers) |
 | `tools/stamplc/set_network.py` | Sets the project's network (Wi-Fi or Ethernet, DHCP or fixed address) in `devices/configuration.json` |

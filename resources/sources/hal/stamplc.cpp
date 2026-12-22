@@ -11,6 +11,13 @@
 #include <lgfx/v1/panel/Panel_ST7789.hpp>
 #include "Arduino.h"
 #include "defines.h"
+
+// Unit ToF (VL53L0X) en PORT.A: se detecta sola al arrancar y cada pocos segundos.
+// STAMPLC_NO_TOF la quita del firmware.
+#if !defined(STAMPLC_NO_TOF)
+#define STAMPLC_TOF
+#include <VL53L0X.h>  // libreria de Pololu
+#endif
 // W5500 en el StamPLC-Bus: con el proyecto en Ethernet, o en Wi-Fi con Ethernet automatico
 // (MBTCP_WIFI_ETH_AUTO: si al arrancar hay cable, se usa Ethernet).
 #if defined(MBTCP_ETHERNET) || (defined(MBTCP_WIFI) && defined(MBTCP_WIFI_ETH_AUTO))
@@ -596,6 +603,92 @@ void ds18b20Update(uint32_t now) {
   g_ds.requestTemperatures();
 }
 
+// --- Selector de pantalla: %QW2 (registro de retencion 2) elige la linea de abajo ---
+// 0 = automatico (rota por lo conectado), 1 = placa, 2 = DS18B20, 3 = ToF, 4 = ENV-III (reservado).
+// En STOP el runtime pone las salidas a 0, asi que la pantalla pasa a automatico.
+enum : uint8_t { PAGE_AUTO = 0, PAGE_BOARD = 1, PAGE_DS = 2, PAGE_TOF = 3, PAGE_ENV = 4 };
+constexpr uint32_t PAGE_ROTATE_MS = 4000;
+volatile uint8_t g_disp_sel = PAGE_AUTO;
+
+// --- PORT.A: bus I2C propio (Wire1, SDA G2 amarillo, SCL G1 blanco), separado del interno ---
+#if defined(STAMPLC_TOF)
+constexpr int PORTA_SDA = 2;
+constexpr int PORTA_SCL = 1;
+constexpr uint8_t TOF_ADDR = 0x29;
+constexpr uint32_t PORTA_SCAN_MS = 5000;   // buscar sensores cada 5 s si no hay
+constexpr uint32_t TOF_STALE_MS = 1000;    // sin medidas nuevas en 1 s -> se da por perdido
+constexpr uint16_t TOF_NO_TARGET = 8190;   // 8190/8191: sin objeto o fuera de rango
+
+VL53L0X g_tof;
+volatile bool g_tof_present = false;  // sensor detectado e iniciado
+volatile bool g_tof_ok = false;       // %IX1.7: presente y con medida valida
+volatile int16_t g_tof_mm = -1;       // %IW7: distancia en mm, -1 sin medida
+
+bool portaProbe(uint8_t addr) {
+  Wire1.beginTransmission(addr);
+  return Wire1.endTransmission() == 0;
+}
+
+void tofLost() {
+  g_tof_present = false;
+  g_tof_ok = false;
+  g_tof_mm = -1;
+}
+
+// Tarea propia en el nucleo 0: la deteccion y el arranque del sensor (calibraciones de unos
+// cientos de ms) no tocan el ciclo del PLC. En marcha, el sensor mide solo (~33 ms por medida)
+// y aqui solo se lee el ultimo resultado cuando esta listo, sin esperar.
+void portaTask(void *) {
+  Wire1.begin(PORTA_SDA, PORTA_SCL, 400000);
+  uint32_t last_scan = 0;
+  uint32_t last_data = 0;
+  bool scanned = false;
+  uint8_t errors = 0;
+  for (;;) {
+    const uint32_t now = millis();
+    if (!g_tof_present) {
+      if (!scanned || now - last_scan >= PORTA_SCAN_MS) {
+        scanned = true;
+        last_scan = now;
+        if (portaProbe(TOF_ADDR)) {
+          g_tof.setBus(&Wire1);
+          g_tof.setTimeout(100);
+          if (g_tof.init()) {
+            g_tof.startContinuous();
+            g_tof_present = true;
+            errors = 0;
+            last_data = millis();
+          }
+        }
+      }
+    } else {
+      const uint8_t ready = g_tof.readReg(VL53L0X::RESULT_INTERRUPT_STATUS) & 0x07;
+      if (g_tof.last_status != 0) {         // el sensor no responde
+        if (++errors >= 3) tofLost();
+      } else if (ready) {
+        errors = 0;
+        const uint16_t mm = g_tof.readRangeContinuousMillimeters();  // dato listo: no espera
+        if (g_tof.timeoutOccurred() || g_tof.last_status != 0) {
+          if (++errors >= 3) tofLost();
+        } else {
+          last_data = now;
+          const bool valid = mm < TOF_NO_TARGET;
+          g_tof_mm = valid ? static_cast<int16_t>(mm) : -1;
+          g_tof_ok = valid;
+        }
+      } else if (now - last_data > TOF_STALE_MS) {
+        tofLost();                           // reiniciarlo en la proxima busqueda
+      }
+    }
+    vTaskDelay(pdMS_TO_TICKS(10));
+  }
+}
+
+void portaStartTask() {
+  xTaskCreatePinnedToCore(portaTask, "stamplc_porta", 6144, nullptr, 1, nullptr, 0);
+}
+#endif
+
 void readSensors() {
   const uint32_t now = millis();
   if (g_sensors_read_once && (now - g_last_sensor_ms) < SENSOR_PERIOD_MS) return;
@@ -791,22 +884,78 @@ void drawStatus(LovyanGFX &g) {
     g.drawNumber(i + 1, cx, 86);
   }
 
-  // Sensores: temperatura, tension de alimentacion, corriente del conector IO
+  // Linea de abajo: la elige %QW2 (0 = automatico, rota por lo conectado)
+  const bool ds_on = g_ds_enabled && g_ds_present;
+#if defined(STAMPLC_TOF)
+  const bool tof_on = g_tof_present;
+#else
+  const bool tof_on = false;
+#endif
+  uint8_t page = g_disp_sel;
+  if (page == PAGE_ENV || page > PAGE_ENV) page = PAGE_AUTO;  // ENV-III aun no disponible
+  if (page == PAGE_AUTO) {
+    static uint8_t auto_page = PAGE_BOARD;
+    static uint32_t auto_ms = 0;
+    const uint32_t now = millis();
+    if (now - auto_ms >= PAGE_ROTATE_MS) {
+      auto_ms = now;
+      for (int i = 0; i < 3; ++i) {  // siguiente pagina con algo conectado
+        auto_page = auto_page >= PAGE_TOF ? PAGE_BOARD : auto_page + 1;
+        if (auto_page == PAGE_BOARD || (auto_page == PAGE_DS && ds_on) ||
+            (auto_page == PAGE_TOF && tof_on)) break;
+      }
+    }
+    if ((auto_page == PAGE_DS && !ds_on) || (auto_page == PAGE_TOF && !tof_on)) auto_page = PAGE_BOARD;
+    page = auto_page;
+  }
+
   g.setTextColor(COL_WHITE, COL_BLACK);
   g.setTextDatum(lgfx::textdatum_t::middle_left);
-  const int t = g_temp_dc;
-  const int ta = t < 0 ? -t : t;
-  snprintf(buf, sizeof(buf), "%s%d.%d", t < 0 ? "-" : "", ta / 10, ta % 10);
-  const int tw = g.textWidth(buf);
-  g.drawString(buf, 4, 118);
-  g.drawCircle(4 + tw + 4, 113, 2, COL_WHITE);  // signo de grado
-  g.drawString("C", 4 + tw + 8, 118);
+  if (page == PAGE_DS) {
+    g.drawString("Sonda", 4, 118);
+    if (!g_ds_enabled) {
+      g.drawString("no activada", 92, 118);
+    } else if (!g_ds_ok) {
+      g.drawString("sin lectura", 92, 118);
+    } else {
+      const int t = g_ds_temp_dc;
+      const int ta = t < 0 ? -t : t;
+      snprintf(buf, sizeof(buf), "%s%d.%d", t < 0 ? "-" : "", ta / 10, ta % 10);
+      const int tw = g.textWidth(buf);
+      g.drawString(buf, 92, 118);
+      g.drawCircle(92 + tw + 4, 113, 2, COL_WHITE);
+      g.drawString("C", 92 + tw + 8, 118);
+    }
+  } else if (page == PAGE_TOF) {
+    g.drawString("Distancia", 4, 118);
+#if defined(STAMPLC_TOF)
+    if (!g_tof_present) {
+      g.drawString("no conectado", 100, 118);
+    } else if (!g_tof_ok) {
+      g.drawString("sin medida", 100, 118);
+    } else {
+      snprintf(buf, sizeof(buf), "%d mm", static_cast<int>(g_tof_mm));
+      g.drawString(buf, 100, 118);
+    }
+#else
+    g.drawString("no activada", 100, 118);
+#endif
+  } else {
+    // Placa: temperatura, tension de alimentacion, corriente del conector IO
+    const int t = g_temp_dc;
+    const int ta = t < 0 ? -t : t;
+    snprintf(buf, sizeof(buf), "%s%d.%d", t < 0 ? "-" : "", ta / 10, ta % 10);
+    const int tw = g.textWidth(buf);
+    g.drawString(buf, 4, 118);
+    g.drawCircle(4 + tw + 4, 113, 2, COL_WHITE);  // signo de grado
+    g.drawString("C", 4 + tw + 8, 118);
 
-  snprintf(buf, sizeof(buf), "%u.%u V", g_vin_mv / 1000, (g_vin_mv % 1000) / 100);
-  g.drawString(buf, 92, 118);
+    snprintf(buf, sizeof(buf), "%u.%u V", g_vin_mv / 1000, (g_vin_mv % 1000) / 100);
+    g.drawString(buf, 92, 118);
 
-  snprintf(buf, sizeof(buf), "%d mA", static_cast<int>(g_cur_ma));
-  g.drawString(buf, 170, 118);
+    snprintf(buf, sizeof(buf), "%d mA", static_cast<int>(g_cur_ma));
+    g.drawString(buf, 170, 118);
+  }
 }
 
 #if defined(STAMPLC_W5500)
@@ -1306,6 +1455,9 @@ void hardwareInit() {
 #if defined(STAMPLC_OTA)
   otaStartTask();
 #endif
+#if defined(STAMPLC_TOF)
+  portaStartTask();
+#endif
 }
 
 uint8_t set_hardware_pwm(uint8_t, float, float) {
@@ -1366,6 +1518,11 @@ void updateInputBuffers() {
   // --- Sonda DS18B20: %IX1.6 responde, %IW6 temperatura (0,1 C, entero con signo) ---
   if (bool_input[1][6] != nullptr) *bool_input[1][6] = g_ds_ok ? 1 : 0;
   if (int_input[6] != nullptr) *int_input[6] = static_cast<IEC_UINT>(g_ds_temp_dc);
+#if defined(STAMPLC_TOF)
+  // %IX1.7 ToF presente y con medida valida; %IW7 distancia en mm (-1 sin medida)
+  if (bool_input[1][7] != nullptr) *bool_input[1][7] = g_tof_ok ? 1 : 0;
+  if (int_input[7] != nullptr) *int_input[7] = static_cast<IEC_UINT>(g_tof_mm);
+#endif
   if (int_input[3] != nullptr) *int_input[3] = g_rtc_hhmm;
   if (int_input[4] != nullptr) *int_input[4] = g_rtc_wday;
   // --- Wi-Fi: %IW5 senal en dBm, entero con signo (0 = sin conexion) ---
@@ -1375,6 +1532,7 @@ void updateInputBuffers() {
 void updateOutputBuffers() {
   updateRelays();
   updateLed();
+  g_disp_sel = (int_output[2] != nullptr && *int_output[2] <= 255) ? static_cast<uint8_t>(*int_output[2]) : 0;
   applyRtcSet();
 #if defined(STAMPLC_W5500)
   displayPushFrame();
