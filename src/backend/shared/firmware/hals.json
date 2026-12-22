@@ -141,6 +141,7 @@
     "core": "esp32:esp32",
     "platform": "esp32:esp32:esp32s3",
     "source": "stamplc.cpp",
+    "preview": "stamplc.png",
     "cxx_flags": [
       "-std=gnu++17"
     ],
