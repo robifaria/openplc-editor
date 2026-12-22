@@ -4,6 +4,7 @@
 #include <WiFi.h>
 #include <time.h>
 #include <esp_sntp.h>
+#include <sys/time.h>
 #include <OneWire.h>
 #include <DallasTemperature.h>
 #include <M5GFX.h>
@@ -16,6 +17,8 @@
 #define STAMPLC_W5500
 #include <SPI.h>
 #include <Ethernet.h>  // libreria WIZnet, como M5Stack
+#include <EthernetUdp.h>
+#include <Dns.h>
 #endif
 #if !defined(MBTCP_ETHERNET) && defined(MBTCP_WIFI) && defined(MBTCP_WIFI_ETH_AUTO)
 extern bool mbtcp_on_ethernet;  // modbus_tcp.cpp: el arranque eligio Ethernet
@@ -382,22 +385,133 @@ void applyRtcSet() {
   g_sensors_read_once = false;  // releer el RTC en el siguiente ciclo
 }
 
-// --- Hora por NTP (solo con Wi-Fi), grabada en el RTC en hora local (STAMPLC_TZ) ---
-// El cliente SNTP del ESP32 pide la hora al conectar y despues cada hora. El aviso llega
-// desde la tarea de red; la grabacion por I2C se hace aqui, en la tarea del PLC.
+// --- Hora por NTP, grabada en el RTC en hora local (STAMPLC_TZ) ---
+// Servidores, en este orden y en las dos interfaces: la puerta de enlace (el router; muchos
+// dan hora y no hace falta DNS), STAMPLC_NTP_SERVER1 y STAMPLC_NTP_SERVER2. Se pide al
+// conectar y despues cada hora. La grabacion por I2C se hace aqui, en la tarea del PLC.
+//  - Wi-Fi: cliente SNTP del ESP32; el aviso llega desde la tarea de red.
+//  - Ethernet: cliente propio con el UDP del W5500 (ntpEthUpdate), sin bloquear.
 constexpr uint32_t NTP_VALID_MS = 3UL * 3600UL * 1000UL;  // %IX1.5: sincronizada hace < 3 h
 volatile bool g_ntp_new = false;
 bool g_ntp_started = false;
 bool g_ntp_ever = false;
 uint32_t g_ntp_last_ms = 0;
 bool g_ntp_synced = false;  // %IX1.5
+char g_ntp_gw[16] = "";     // puerta de enlace como texto: el SNTP guarda el puntero
 
 void ntpOnSync(struct timeval *) { g_ntp_new = true; }
 
+#if defined(STAMPLC_W5500)
+constexpr uint32_t NTP_ETH_PERIOD_MS = 3600UL * 1000UL;  // como el SNTP del ESP32
+constexpr uint32_t NTP_ETH_RETRY_MS  = 60UL * 1000UL;    // si fallan los tres servidores
+constexpr uint32_t NTP_ETH_WAIT_MS   = 2000;             // espera de respuesta por servidor
+constexpr uint32_t NTP_UNIX_OFFSET   = 2208988800UL;     // 1900 -> 1970
+constexpr uint32_t NTP_MIN_UNIX      = 1704067200UL;     // 2024-01-01: descarta respuestas absurdas
+EthernetUDP g_ntp_udp;
+bool g_ntp_udp_open = false;
+bool g_ntp_tz_set = false;
+uint8_t g_ntp_srv = 0;             // 0 = puerta de enlace, 1 y 2 = por nombre
+IPAddress g_ntp_srv_ip[3];         // IP resuelta de cada nombre (0.0.0.0 = sin resolver)
+bool g_ntp_waiting = false;
+uint32_t g_ntp_sent_ms = 0;
+uint32_t g_ntp_next_ms = 0;
+
+bool ntpEthServerIp(uint8_t i, IPAddress &ip) {
+  const IPAddress none(0, 0, 0, 0);
+  if (i == 0) {
+    ip = Ethernet.gatewayIP();
+    return ip != none;
+  }
+  if (g_ntp_srv_ip[i] != none) {
+    ip = g_ntp_srv_ip[i];
+    return true;
+  }
+  DNSClient dns;  // esta consulta si espera (solo la primera vez o tras un fallo)
+  dns.begin(Ethernet.dnsServerIP());
+  if (dns.getHostByName(i == 1 ? STAMPLC_NTP_SERVER1 : STAMPLC_NTP_SERVER2, ip) != 1) return false;
+  g_ntp_srv_ip[i] = ip;
+  return true;
+}
+
+// Pasa al siguiente servidor; tras el ultimo, vuelve a empezar dentro de un minuto
+void ntpEthNextServer(uint32_t now) {
+  if (++g_ntp_srv > 2) {
+    g_ntp_srv = 0;
+    g_ntp_next_ms = now + NTP_ETH_RETRY_MS;
+  } else {
+    g_ntp_next_ms = now;
+  }
+}
+
+void ntpEthUpdate(uint32_t now) {
+  if (Ethernet.localIP() == IPAddress(0, 0, 0, 0)) return;  // sin IP todavia
+  if (!g_ntp_tz_set) {
+    setenv("TZ", STAMPLC_TZ, 1);
+    tzset();
+    g_ntp_tz_set = true;
+  }
+  if (!g_ntp_udp_open) {
+    g_ntp_udp_open = g_ntp_udp.begin(8123) == 1;
+    if (!g_ntp_udp_open) return;
+  }
+
+  if (g_ntp_waiting) {
+    if (g_ntp_udp.parsePacket() >= 48) {
+      uint8_t b[48];
+      g_ntp_udp.read(b, sizeof(b));
+      g_ntp_waiting = false;
+      const uint32_t secs = (static_cast<uint32_t>(b[40]) << 24) | (static_cast<uint32_t>(b[41]) << 16) |
+                            (static_cast<uint32_t>(b[42]) << 8) | b[43];
+      if (secs >= NTP_UNIX_OFFSET + NTP_MIN_UNIX) {
+        struct timeval tv = {static_cast<time_t>(secs - NTP_UNIX_OFFSET), 0};
+        settimeofday(&tv, nullptr);
+        g_ntp_new = true;
+        g_ntp_srv = 0;  // la proxima vez, otra vez desde la puerta de enlace
+        g_ntp_next_ms = now + NTP_ETH_PERIOD_MS;
+        return;
+      }
+    } else if (now - g_ntp_sent_ms < NTP_ETH_WAIT_MS) {
+      return;  // aun esperando
+    }
+    // Sin respuesta valida: si era un nombre, resolverlo de nuevo la proxima vez
+    g_ntp_waiting = false;
+    if (g_ntp_srv > 0) g_ntp_srv_ip[g_ntp_srv] = IPAddress(0, 0, 0, 0);
+    ntpEthNextServer(now);
+    return;
+  }
+
+  if (static_cast<int32_t>(now - g_ntp_next_ms) < 0) return;
+  IPAddress ip;
+  if (!ntpEthServerIp(g_ntp_srv, ip)) {
+    ntpEthNextServer(now);
+    return;
+  }
+  while (g_ntp_udp.parsePacket() > 0) g_ntp_udp.flush();  // restos de peticiones anteriores
+  uint8_t req[48] = {0};
+  req[0] = 0x1B;  // cliente, NTP v3
+  g_ntp_udp.beginPacket(ip, 123);
+  g_ntp_udp.write(req, sizeof(req));
+  g_ntp_udp.endPacket();
+  g_ntp_sent_ms = now;
+  g_ntp_waiting = true;
+}
+#endif
+
 void ntpUpdate(uint32_t now) {
+#if defined(STAMPLC_W5500)
+  if (netIsEthernet()) {
+    ntpEthUpdate(now);
+  } else
+#endif
   if (!g_ntp_started && WiFi.status() == WL_CONNECTED) {
     sntp_set_time_sync_notification_cb(ntpOnSync);
-    configTzTime(STAMPLC_TZ, STAMPLC_NTP_SERVER1, STAMPLC_NTP_SERVER2);
+    const IPAddress gw = WiFi.gatewayIP();
+    if (gw != IPAddress(0, 0, 0, 0)) {
+      strlcpy(g_ntp_gw, gw.toString().c_str(), sizeof(g_ntp_gw));
+      configTzTime(STAMPLC_TZ, g_ntp_gw, STAMPLC_NTP_SERVER1, STAMPLC_NTP_SERVER2);
+    } else {
+      configTzTime(STAMPLC_TZ, STAMPLC_NTP_SERVER1, STAMPLC_NTP_SERVER2);
+    }
     g_ntp_started = true;
   }
   if (g_ntp_new) {

@@ -20,7 +20,7 @@ This fork of [OpenPLC Editor](https://github.com/Autonomy-Logic/openplc-editor) 
 | Modbus TCP server over Wi-Fi (read and write) | ✅ tested |
 | Board sensors: temperature, supply voltage, IO socket current | ✅ tested |
 | Wi-Fi signal strength (dBm) as an analog input | ✅ tested |
-| RTC: read the time, set it over Modbus or automatically by NTP (Wi-Fi), backup battery low flag | ✅ tested |
+| RTC: read the time, set it over Modbus or automatically by NTP (Wi-Fi or Ethernet), backup battery low flag | ✅ tested |
 | Status display (time, Wi-Fi, IP, inputs, relays, sensors) | ✅ tested |
 | Display on/off from the program or Modbus | ✅ tested |
 | Modbus RTU server over RS485 (PWR-485), together with Modbus TCP | ✅ tested |
@@ -239,9 +239,9 @@ start-up whether a W5500 is on the bus and has a cable:
 | W5500 and cable | Ethernet: DHCP (up to 10 s) or the project's fixed address; Wi-Fi if no address comes |
 
 The choice is made only at start-up: plugging or unplugging the cable later changes
-nothing until the next restart. The display shows `Eth` or `Wi-Fi` accordingly. Over
-Ethernet there is no NTP (the RTC keeps its time; NTP comes back on the next start-up over
-Wi-Fi) and input register 5 (Wi-Fi signal) reads 0. Modbus addresses are the same.
+nothing until the next restart. The display shows `Eth` or `Wi-Fi` accordingly. NTP works
+over both. Over Ethernet input register 5 (Wi-Fi signal) reads 0. Modbus addresses are the
+same.
 
 This comes from `MBTCP_WIFI_ETH_AUTO` in the board's `define` list in `hals.json`; remove it
 to use Wi-Fi only. The waits can be changed by adding `MBTCP_AUTO_LINK_MS` and
@@ -340,10 +340,21 @@ programmed normally with the bus connected.
 
 ## Setting the RTC
 
-**Automatically, over NTP.** With Wi-Fi connected and Internet access, the board takes the
-time from `pool.ntp.org` (or `time.google.com`) when it connects and then every hour, and
-writes it to the RTC as local time, daylight saving time included. Nothing to set up beyond
-the time zone. `%IX1.5` (discrete input 13) reads 1 while the last sync is under 3 hours old.
+**Automatically, over NTP**, over Wi-Fi or Ethernet. The board asks for the time when the
+network comes up and then every hour, and writes it to the RTC as local time, daylight
+saving time included. It tries, in this order:
+
+1. the gateway (the router, as received by DHCP or set in the project): many routers serve
+   the time, and it needs neither Internet access nor DNS;
+2. `pool.ntp.org`;
+3. `time.google.com`.
+
+A server that does not answer within a couple of seconds is skipped. Nothing to set up
+beyond the time zone. `%IX1.5` (discrete input 13) reads 1 while the last sync is under
+3 hours old. Over Wi-Fi this is the ESP32's own SNTP client; over Ethernet the HAL sends the
+NTP request through the W5500 without stopping the PLC scan (if all three fail, it tries
+again a minute later). Looking up a server name over Ethernet does wait for the DNS answer,
+once, the first time.
 
 The time zone is `STAMPLC_TZ` in the board's `define` list in `hals.json`, as a POSIX TZ
 string. It comes set for Spain (mainland):
@@ -353,11 +364,11 @@ string. It comes set for Spain (mainland):
 ```
 
 Other examples: `GMT0BST,M3.5.0/1,M10.5.0` (UK), `EST5EDT,M3.2.0,M11.1.0` (US Eastern),
-`<-03>3` (Argentina), `UTC0`. Restart the editor after changing it. The servers can be
-changed by adding `STAMPLC_NTP_SERVER1` and `STAMPLC_NTP_SERVER2` the same way.
+`<-03>3` (Argentina), `UTC0`. Restart the editor after changing it. The two named servers
+can be changed by adding `STAMPLC_NTP_SERVER1` and `STAMPLC_NTP_SERVER2` the same way.
 
-NTP works over Wi-Fi only, not over Ethernet yet. Without it, set the RTC over Modbus as
-below; the RTC keeps the time when the board is unplugged.
+Without network or NTP, set the RTC over Modbus as below; the RTC keeps the time when the
+board is unplugged.
 
 **Over Modbus TCP**, for example when there is no Internet access:
 
@@ -428,7 +439,7 @@ the SPI bus (CS G10, kept high). The backlight is P7 of the PI4IOE5V6408 (active
 | File | Purpose |
 |---|---|
 | `src/backend/shared/firmware/hals.json` | Board entry `M5Stack StamPLC` (core `esp32:esp32`, FQBN options `CDCOnBoot=cdc`, `USBMode=hwcdc`, `FlashSize=8M`, `PartitionScheme=default_8MB`); UARTs `Serial` and `Serial1`, RS485 enable pin `Serial1: 46`; network interfaces `Wi-Fi` and `Ethernet`; time zone `STAMPLC_TZ`; automatic Ethernet `MBTCP_WIFI_ETH_AUTO` |
-| `resources/sources/hal/stamplc.cpp` | Hardware layer over I2C: AW9523B (inputs, relays), PI4IOE5V6408 (buttons, RGB LED), LM75B and INA226 (sensors), RX8130CE (RTC and backup charging, NTP sync), DS18B20 on PORT.C, ST7789V2 status display (M5GFX); RS485 pins of `Serial1`; W5500 on the StamPLC-Bus (chip select, link state; with Ethernet the display image is sent from the PLC task so it never meets the W5500 on the bus) |
+| `resources/sources/hal/stamplc.cpp` | Hardware layer over I2C: AW9523B (inputs, relays), PI4IOE5V6408 (buttons, RGB LED), LM75B and INA226 (sensors), RX8130CE (RTC and backup charging, NTP sync over Wi-Fi or the W5500), DS18B20 on PORT.C, ST7789V2 status display (M5GFX); RS485 pins of `Serial1`; W5500 on the StamPLC-Bus (chip select, link state; with Ethernet the display image is sent from the PLC task so it never meets the W5500 on the bus) |
 | `src/backend/shared/packages/arduino-dependencies.ts` | Adds `M5GFX@0.3.1` to the libraries the editor installs at startup |
 | `resources/sources/Baremetal/modbus_tcp.h` | Board option `MBTCP_WIFI_ETH_AUTO`: builds Wi-Fi and the WIZnet Ethernet library together (generic boards only) |
 | `resources/sources/Baremetal/modbus_tcp.cpp` | With `MBTCP_WIFI_ETH_AUTO`: at start-up use the SPI Ethernet module if it has a cable, otherwise Wi-Fi; the Modbus TCP server listens on the one chosen. Fix for any ESP32 board with an SPI Ethernet module: with no MAC in the project, use one derived from the chip's factory MAC instead of an invalid one (with which DHCP never answers) |
