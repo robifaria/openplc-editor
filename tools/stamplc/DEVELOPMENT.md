@@ -1,0 +1,134 @@
+# StamPLC support: development notes
+
+Working notes for whoever continues the M5Stack StamPLC support in this fork (branch
+`stamplc`). User documentation is in [`STAMPLC.md`](../../STAMPLC.md); this file is about
+*how* the work is done and what is already taken.
+
+## Rules of the work
+
+1. **One module at a time.** Most changes touch `resources/sources/hal/stamplc.cpp`. Finish a
+   module (tested, committed, pushed) before starting the next one, so every change starts
+   from the pushed branch.
+2. **The pushed branch is the source of truth.** Start each module from a fresh clone or
+   `git pull`, read the HAL and `STAMPLC.md` as they are, not as remembered.
+3. **Only tested work is pushed.** Each module is tried on the board (screen, Modbus, unplug /
+   replug where it applies) before the commit. Docs mark untested features as "to test".
+4. **For everybody, not one installation.** Nothing may depend on a particular network, NAS,
+   router or Wi-Fi. Defaults must work out of the box; options go in the board's `define`
+   list in `hals.json` or in the project.
+5. **Never block the PLC scan.** The scan runs on core 1. Anything slow (sensors, network,
+   display, OTA) runs non-blocking or in its own FreeRTOS task on core 0.
+6. **Optional hardware costs nothing when absent:** detected automatically when it is safe
+   (I2C on PORT.A), or compiled in only when its pin-mapping rows exist (PORT.C, which drives
+   a pin high), and always with a `STAMPLC_NO_*` define to leave it out.
+7. **No secrets in the fork.** The Wi-Fi password lives only in the private project
+   (`devices/configuration.json`) and in the firmware built from it.
+
+Changes are usually delivered as one-shot Python patch scripts (exact-text anchors, refuse to
+apply twice) that are run on the fork and then committed; the scripts themselves are not
+committed. Tools meant for users go in `tools/stamplc/` and are committed.
+
+## Build, upload, restart
+
+| Change | What to do |
+|---|---|
+| `resources/sources/hal/stamplc.cpp` | Nothing: the editor copies it at every compile |
+| `src/backend/shared/firmware/hals.json` | Restart `npm run dev` (it is bundled at start) |
+| Library list (`arduino-dependencies.ts`) | Installed at editor start; meanwhile `arduino-cli lib install Name@ver` |
+
+Upload: from the editor over USB, or over Wi-Fi with `tools/stamplc/upload_ota.py IP PROJECT`
+once the firmware has OTA. Command-line build and upload with the editor's own tools:
+
+```bash
+CLI=~/Proyectos/openplc-editor/resources/bin/linux/x64/arduino-cli
+CFG=~/.config/open-plc-editor/User/arduino-cli.yaml
+FQBN=esp32:esp32:esp32s3:CDCOnBoot=cdc,USBMode=hwcdc,FlashSize=8M,PartitionScheme=default_8MB
+$CLI --config-file $CFG compile --upload -p /dev/ttyACM0 --fqbn $FQBN <sketch-folder>
+$CLI --config-file $CFG monitor -p /dev/ttyACM0 -c baudrate=115200
+```
+
+A test sketch uploaded this way replaces the PLC firmware: upload the project again by USB
+afterwards (OTA needs the PLC firmware).
+
+Toolchain: ESP32 core 3.3.10, libraries `Ethernet@2.0.2`, `OneWire`, `DallasTemperature`,
+`M5GFX@0.3.1`, `VL53L0X@1.3.1` (Pololu), `Update`/`WiFi` from the core.
+Firmware size with everything: about 1.11 MB of 3.3 MB (`default_8MB`, two OTA slots).
+
+## How the HAL and the runtime fit
+
+- **Tasks:** PLC scan on core 1 (`updateInputBuffers` → program → `updateOutputBuffers`);
+  display (`stamplc_lcd`), OTA server (`stamplc_ota`) and PORT.A sensors (`stamplc_porta`) on
+  core 0, priority 1. Values cross between tasks as `volatile` globals.
+- **Buses:** internal I2C `Wire` (SDA G13, SCL G15; AW9523B 0x59, PI4IOE5V6408 0x43, LM75B
+  0x48, INA226 0x40, RX8130CE 0x32), PORT.A I2C `Wire1` (SDA G2, SCL G1), SPI shared by the
+  display and the W5500 (SCK G7, MOSI G8, MISO G9; display CS G12, W5500 CS G11; with
+  Ethernet the frame is pushed from the PLC task), 1-Wire on G5 powered from G4, RS485 on
+  `Serial1` (RX G39, TX G0, DE G46). Shared reset G3 (expanders + display), pulsed by the HAL.
+- **Buffers:** in `hardwareInit` the `int_input[]` / `bool_input[][]` pointers exist only for
+  located variables the program declares; `mapEmptyBuffers` fills the rest (pin-mapping rows,
+  for Modbus) afterwards. Never decide anything from them in `hardwareInit`, and always check
+  for `nullptr` in the update functions.
+- **Pin mapping:** `NUM_ANALOG_INPUT` etc. are **row counts**, and the editor assigns addresses
+  **in row order**: a higher address needs all the rows before it. Pin numbers are only labels.
+- **RUN/STOP:** owned by the runtime (FC 0x46 status, FC 0x4B set). In STOP every output,
+  coil and `%QW` is set to 0 **every scan**, so outputs cannot carry commands in STOP; the
+  RTC set (`%QW0/1`) and the display page (`%QW2`) only work in RUN. Modbus success byte for
+  the OpenPLC function codes is `0x7E`.
+- **OTA:** own protocol on TCP 3232, only in STOP and on Wi-Fi; the protocol is described in
+  the HAL. Crypto (SHA-256, HMAC, PBKDF2) is implemented in the HAL because the mbedTLS API
+  changes between core versions; keep it byte-compatible with `upload_ota.py`.
+
+## Addresses: used and reserved
+
+Modbus offsets are the same numbers: discrete input = byte × 8 + bit (`%IX1.7` → 15),
+input register / holding register = word number.
+
+| Address | Pin label | Content | Status |
+|---|---|---|---|
+| `%IX0.0`–`%IX0.7` | 0–7 | Inputs 1–8 | used |
+| `%IX1.0`–`%IX1.2` | 20–22 | Buttons A, B, C | used |
+| `%IX1.3` | 23 | RTC valid | used |
+| `%IX1.4` | 24 | RTC backup battery low | used |
+| `%IX1.5` | 25 | NTP synced | used |
+| `%IX1.6` | 26 | DS18B20 OK (enables the probe) | used |
+| `%IX1.7` | 27 | Unit ToF OK | used |
+| `%IX2.0` | 28 | ENV-III OK | **reserved** |
+| `%QX0.0`–`%QX0.3` | 10–13 | Relays 1–4 | used |
+| `%QX0.4`–`%QX0.6` | 14–16 | RGB LED | used |
+| `%QX0.7` | 17 | Display off | used |
+| `%IW0` | 30 | Board temperature, 0.1 °C | used |
+| `%IW1` | 31 | Supply voltage, mV | used |
+| `%IW2` | 32 | IO socket current, mA | used |
+| `%IW3` | 33 | RTC time HHMM | used |
+| `%IW4` | 34 | Weekday 1–7 | used |
+| `%IW5` | 35 | Wi-Fi RSSI, dBm | used |
+| `%IW6` | 36 | DS18B20 temperature, 0.1 °C (enables the probe) | used |
+| `%IW7` | 37 | Unit ToF distance, mm (−1 no target) | used |
+| `%IW8`–`%IW10` | 38, 39, 43 (suggested) | ENV-III temperature 0.1 °C, humidity 0.1 %, pressure 0.1 hPa | **reserved** |
+| `%QW0`–`%QW1` | 40–41 | RTC set (seconds since 2000, local) | used |
+| `%QW2` | 42 | Display page: 0 auto, 1 board, 2 DS18B20, 3 ToF, 4 ENV-III | used (4 reserved) |
+
+Pin labels must be unique across all types: the ENV-III analog rows cannot reuse 40–42
+(taken by the analog outputs); pick free labels such as 38, 39 and 43.
+
+## Options (`define` list in `hals.json`)
+
+`STAMPLC_TZ` (POSIX time zone), `MBTCP_WIFI_ETH_AUTO` (Ethernet if the W5500 has a cable),
+`STAMPLC_NTP_SERVER1` / `STAMPLC_NTP_SERVER2` (after the gateway; default `pool.ntp.org`,
+`time.google.com`), `STAMPLC_1WIRE_PIN` (5) / `STAMPLC_1WIRE_PWR_PIN` (4),
+`STAMPLC_NO_DISPLAY`, `STAMPLC_NO_OTA`, `STAMPLC_NO_TOF`.
+
+## Pending
+
+- ENV-III (SHT30 0x44 + QMP6988 0x70) on PORT.A, auto-detected like the ToF, sharing the
+  connector through a Grove hub; display page 4.
+- `STAMPLC_NO_DS18B20`: today the ToF rows force the DS18B20 rows (row order), which drive G4
+  high; also document the configurable 1-Wire pins and an external-power option.
+- Web page on the board to upload firmware and set the network (same crypto as the script).
+- Fixed IP over Wi-Fi: argument order of the generic `WiFi.config()` call (untested).
+- Modbus master over RS485, CAN, microSD.
+
+## Last state
+
+Branch `stamplc` at `a56f46008` (board picture). Everything listed as ✅ in `STAMPLC.md` is
+tested on the board.
