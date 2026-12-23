@@ -158,21 +158,24 @@ add a short `TON` (30–50 ms) in the program as debounce.
    assigns the addresses below. They are required: without them the compiler reports
    that nothing produces `%IX` / `%QX`.
 
-   | Pin | Type | Address | Suggested alias |
-   |---|---|---|---|
-   | 0 … 7 | Digital Input | `%IX0.0` … `%IX0.7` | `IN1` … `IN8` |
-   | 20 … 25 | Digital Input | `%IX1.0` … `%IX1.5` | `BTN_A`, `BTN_B`, `BTN_C`, `RTC_OK`, `RTC_PILA_BAJA`, `NTP_OK` |
-   | 26 | Digital Input | `%IX1.6` (only with the DS18B20 probe) | `DS_OK` |
-   | 27 | Digital Input | `%IX1.7` (only with the Unit ToF) | `TOF_OK` |
-   | 28 | Digital Input | `%IX2.0` (only with the Unit ENV-III) | `ENV_OK` |
-   | 10 … 13 | Digital Output | `%QX0.0` … `%QX0.3` | `RELE1` … `RELE4` |
-   | 14 … 17 | Digital Output | `%QX0.4` … `%QX0.7` | `LED_ROJO`, `LED_VERDE`, `LED_AZUL`, `PANTALLA_OFF` |
-   | 30 … 35 | Analog Input | `%IW0` … `%IW5` | `TEMP_PLACA`, `VIN_MV`, `CORRIENTE_MA`, `HORA_HHMM`, `DIA_SEMANA`, `WIFI_RSSI` |
-   | 36 | Analog Input | `%IW6` (only with the DS18B20 probe) | `DS_TEMP` |
-   | 37 | Analog Input | `%IW7` (only with the Unit ToF) | `TOF_MM` |
-   | 38, 39, 43 | Analog Input | `%IW8`, `%IW9`, `%IW10` (only with the Unit ENV-III) | `ENV_TEMP`, `ENV_HUM`, `ENV_PRES` |
-   | 40 … 41 | Analog Output | `%QW0` … `%QW1` | `RTC_SET_H`, `RTC_SET_L` |
-   | 42 | Analog Output | `%QW2`: display page (optional, see [Status display](#status-display)) | `PANTALLA_PAGINA` |
+   | Pin | Type | Address | Suggested alias | Data type (variable) |
+   |---|---|---|---|---|
+   | 0 … 7 | Digital Input | `%IX0.0` … `%IX0.7` | `IN1` … `IN8` | `BOOL` |
+   | 20 … 25 | Digital Input | `%IX1.0` … `%IX1.5` | `BTN_A`, `BTN_B`, `BTN_C`, `RTC_OK`, `RTC_PILA_BAJA`, `NTP_OK` | `BOOL` |
+   | 26 | Digital Input | `%IX1.6` (only with the DS18B20 probe) | `DS_OK` | `BOOL` |
+   | 27 | Digital Input | `%IX1.7` (only with the Unit ToF) | `TOF_OK` | `BOOL` |
+   | 28 | Digital Input | `%IX2.0` (only with the Unit ENV-III) | `ENV_OK` | `BOOL` |
+   | 10 … 13 | Digital Output | `%QX0.0` … `%QX0.3` | `RELE1` … `RELE4` | `BOOL` |
+   | 14 … 17 | Digital Output | `%QX0.4` … `%QX0.7` | `LED_ROJO`, `LED_VERDE`, `LED_AZUL`, `PANTALLA_OFF` | `BOOL` |
+   | 30 … 35 | Analog Input | `%IW0` … `%IW5` | `TEMP_PLACA`, `VIN_MV`, `CORRIENTE_MA`, `HORA_HHMM`, `DIA_SEMANA`, `WIFI_RSSI` | `INT`, `UINT`, `INT`, `UINT`, `UINT`, `INT` |
+   | 36 | Analog Input | `%IW6` (only with the DS18B20 probe) | `DS_TEMP` | `INT` |
+   | 37 | Analog Input | `%IW7` (only with the Unit ToF) | `TOF_MM` | `INT` |
+   | 38, 39, 43 | Analog Input | `%IW8`, `%IW9`, `%IW10` (only with the Unit ENV-III) | `ENV_TEMP`, `ENV_HUM`, `ENV_PRES` | `INT`, `UINT`, `UINT` |
+   | 40 … 41 | Analog Output | `%QW0` … `%QW1` | `RTC_SET_H`, `RTC_SET_L` | `UINT` |
+   | 42 | Analog Output | `%QW2`: display page (optional, see [Status display](#status-display)) | `PANTALLA_PAGINA` | `UINT` |
+
+   `INT` values can be negative (temperatures, current, Wi-Fi signal, ToF −1 with no target);
+   declare them as `INT`, or a negative value reads as a large positive number (−1 → 65535).
 
    Pin numbers must be unique across inputs and outputs. The rows of the optional sensors
    (DS18B20, Unit ToF, Unit ENV-III) are **identified by their pin number**: 26 and 36 are

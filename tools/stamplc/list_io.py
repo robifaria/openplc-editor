@@ -50,6 +50,19 @@ BASICAS = {
 OBLIGATORIAS = {'digitalInput': 14, 'digitalOutput': 8, 'analogInput': 6, 'analogOutput': 2}
 
 # Filas opcionales: el firmware las busca por NUMERO DE PIN
+# Tipo de dato de las entradas analogicas, por pin (INT = puede ser negativo)
+TIPO_AIN = {'30': 'INT', '31': 'UINT', '32': 'INT', '33': 'UINT', '34': 'UINT', '35': 'INT',
+            '36': 'INT', '37': 'INT', '38': 'INT', '39': 'UINT', '43': 'UINT'}
+
+
+def tipo_dato(tipo, pin):
+    if tipo in ('digitalInput', 'digitalOutput'):
+        return 'BOOL'
+    if tipo == 'analogOutput':
+        return 'UINT'
+    return TIPO_AIN.get(pin, '?')
+
+
 OPCIONALES = {
     'digitalInput': {
         '26': 'Sonda DS18B20 responde',
@@ -140,15 +153,17 @@ def main():
             if guardada and guardada != dir_calc:
                 avisos.append(f'Pin {pin}: el archivo dice {guardada}, pero por su posición es '
                               f'{dir_calc}. Abre y guarda el proyecto en el editor.')
-            lineas.append((dir_calc, f'{nombre_modbus} {fila}', pin, alias, que))
+            pin_ref = basicas[fila][0] if fila < len(basicas) else pin
+            lineas.append((dir_calc, f'{nombre_modbus} {fila}', pin, alias,
+                           tipo_dato(tipo, pin_ref), que))
 
         faltan = OBLIGATORIAS[tipo] - len(del_tipo)
         if faltan > 0:
             avisos.append(f'Faltan {faltan} filas de {nombre_modbus}: las básicas de ese tipo '
                           'son obligatorias.')
 
-    cab = ('Dirección', 'Modbus', 'Pin', 'Alias', 'Señal')
-    anchos = [max(len(str(x[i])) for x in lineas + [cab]) for i in range(5)]
+    cab = ('Dirección', 'Modbus', 'Pin', 'Alias', 'Tipo', 'Señal')
+    anchos = [max(len(str(x[i])) for x in lineas + [cab]) for i in range(6)]
     fmt = '  '.join('{:<' + str(a) + '}' for a in anchos)
     print(fmt.format(*cab).rstrip())
     print(fmt.format(*('-' * a for a in anchos)).rstrip())
