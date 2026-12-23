@@ -18,6 +18,7 @@ This fork of [OpenPLC Editor](https://github.com/Autonomy-Logic/openplc-editor) 
 | 8 MB flash (`default_8MB` partition scheme) | ✅ tested |
 | Debugger over USB (Modbus RTU) | ✅ connects |
 | Modbus TCP server over Wi-Fi (read and write) | ✅ tested |
+| Fixed IP over Wi-Fi (DHCP off) | ✅ tested |
 | Board sensors: temperature, supply voltage, IO socket current | ✅ tested |
 | Wi-Fi signal strength (dBm) as an analog input | ✅ tested |
 | RTC: read the time, set it over Modbus or automatically by NTP (Wi-Fi or Ethernet), backup battery low flag | ✅ tested |
@@ -257,8 +258,10 @@ The ESP32-S3 only supports **2.4 GHz** Wi-Fi. For a wired connection, see
    The password ends up in the firmware and in `configuration.json`: keep that file out of
    any public repository.
 
-3. Compile and upload. The board gets an IP by DHCP (a DHCP reservation in the router is
-   recommended).
+3. Compile and upload. The board gets an IP by DHCP, or uses the fixed address. A fixed
+   address must be one the router does not hand out to other devices: outside its DHCP
+   range, or, when the range covers the whole network, one no device uses and no
+   reservation holds. A DHCP reservation in the router is the alternative.
 
 **Modbus addresses** (slave ID 1, port 502):
 

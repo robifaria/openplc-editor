@@ -252,9 +252,10 @@ def main():
         for key in STATIC_KEYS:
             net.pop(key, None)
     else:
-        if net["interface"] == "Wi-Fi":
-            print("  Note: a fixed address over Wi-Fi has not been tested on the StamPLC;")
-            print("  a DHCP reservation in the router is the safer way to get a fixed address.")
+        print("  Use an address the router does not hand out: outside its DHCP range, or one")
+        print("  no device uses. A DHCP reservation in the router is the alternative.")
+        if net["interface"] == "Ethernet":
+            print("  Note: a fixed address over Ethernet has not been tested on the StamPLC.")
         net["ip_address"] = ask_ip("IP address", current.get("ip_address"))
         net["subnet"] = ask_ip("Subnet mask", current.get("subnet", "255.255.255.0"))
         net["gateway"] = ask_ip("Gateway (router)", current.get("gateway"))

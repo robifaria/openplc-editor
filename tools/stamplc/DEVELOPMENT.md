@@ -140,12 +140,17 @@ by the analog outputs), hence 38, 39 and 43. Next free: `%IX2.1`, `%IW11`, `%QW3
 
 - DS18B20: document the configurable 1-Wire pins and an external-power option.
 - Web page on the board to upload firmware and set the network (same crypto as the script).
-- Fixed IP over Wi-Fi: argument order of the generic `WiFi.config()` call (untested).
 - Modbus master over RS485, CAN, microSD.
 
 ## Last state
 
-Last module: optional sensor rows found by pin number, build check for the basic rows,
+Last module: fixed IP over Wi-Fi, tested on the board (QModbus and an OTA upload at the
+fixed address). The StamPLC defines no `BOARD_ESP32`, so `modbus_tcp.cpp` takes the
+generic branch and calls `WiFi.config(ip, dns, gateway, subnet)` in the Arduino order; the
+ESP32 core (3.3.10, `WiFiSTAClass::config`) sees a subnet whose first byte is not 255 and
+puts the arguments back in its own order. `set_network.py` sets the four values.
+
+Previous module: optional sensor rows found by pin number, build check for the basic rows,
 `list_io.py` and aliases in the docs (see `git log`). Tested on the board: all rows; DS18B20
 rows removed (ToF and ENV-III followed their rows, read over Modbus); a basic row removed (the
 build stops with the `StamPLC pin mapping` error); program variables bound to aliases (same
