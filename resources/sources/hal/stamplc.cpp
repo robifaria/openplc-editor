@@ -18,6 +18,15 @@
 #define STAMPLC_TOF
 #include <VL53L0X.h>  // libreria de Pololu
 #endif
+
+// Unit ENV-III (SHT30 + QMP6988) en PORT.A: temperatura, humedad y presion; se detecta sola.
+// STAMPLC_NO_ENV3 la quita del firmware.
+#if !defined(STAMPLC_NO_ENV3)
+#define STAMPLC_ENV3
+#endif
+#if defined(STAMPLC_TOF) || defined(STAMPLC_ENV3)
+#define STAMPLC_PORTA  // hay algun sensor que buscar en PORT.A
+#endif
 // W5500 en el StamPLC-Bus: con el proyecto en Ethernet, o en Wi-Fi con Ethernet automatico
 // (MBTCP_WIFI_ETH_AUTO: si al arrancar hay cable, se usa Ethernet).
 #if defined(MBTCP_ETHERNET) || (defined(MBTCP_WIFI) && defined(MBTCP_WIFI_ETH_AUTO))
@@ -631,18 +640,26 @@ void ds18b20Update(uint32_t now) {
 }
 
 // --- Selector de pantalla: %QW2 (registro de retencion 2) elige la linea de abajo ---
-// 0 = automatico (rota por lo conectado), 1 = placa, 2 = DS18B20, 3 = ToF, 4 = ENV-III (reservado).
+// 0 = automatico (rota por lo conectado), 1 = placa, 2 = DS18B20, 3 = ToF, 4 = ENV-III.
 // En STOP el runtime pone las salidas a 0, asi que la pantalla pasa a automatico.
 enum : uint8_t { PAGE_AUTO = 0, PAGE_BOARD = 1, PAGE_DS = 2, PAGE_TOF = 3, PAGE_ENV = 4 };
 constexpr uint32_t PAGE_ROTATE_MS = 4000;
 volatile uint8_t g_disp_sel = PAGE_AUTO;
 
 // --- PORT.A: bus I2C propio (Wire1, SDA G2 amarillo, SCL G1 blanco), separado del interno ---
-#if defined(STAMPLC_TOF)
+#if defined(STAMPLC_PORTA)
 constexpr int PORTA_SDA = 2;
 constexpr int PORTA_SCL = 1;
+constexpr uint32_t PORTA_SCAN_MS = 5000;   // buscar cada sensor que falte cada 5 s
+
+bool portaProbe(uint8_t addr) {
+  Wire1.beginTransmission(addr);
+  return Wire1.endTransmission() == 0;
+}
+#endif
+
+#if defined(STAMPLC_TOF)
 constexpr uint8_t TOF_ADDR = 0x29;
-constexpr uint32_t PORTA_SCAN_MS = 5000;   // buscar sensores cada 5 s si no hay
 constexpr uint32_t TOF_STALE_MS = 1000;    // sin medidas nuevas en 1 s -> se da por perdido
 constexpr uint16_t TOF_NO_TARGET = 8190;   // 8190/8191: sin objeto o fuera de rango
 
@@ -651,62 +668,277 @@ volatile bool g_tof_present = false;  // sensor detectado e iniciado
 volatile bool g_tof_ok = false;       // %IX1.7: presente y con medida valida
 volatile int16_t g_tof_mm = -1;       // %IW7: distancia en mm, -1 sin medida
 
-bool portaProbe(uint8_t addr) {
-  Wire1.beginTransmission(addr);
-  return Wire1.endTransmission() == 0;
-}
-
 void tofLost() {
   g_tof_present = false;
   g_tof_ok = false;
   g_tof_mm = -1;
 }
 
-// Tarea propia en el nucleo 0: la deteccion y el arranque del sensor (calibraciones de unos
-// cientos de ms) no tocan el ciclo del PLC. En marcha, el sensor mide solo (~33 ms por medida)
-// y aqui solo se lee el ultimo resultado cuando esta listo, sin esperar.
+// En marcha, el sensor mide solo (~33 ms por medida) y aqui solo se lee el ultimo resultado
+// cuando esta listo, sin esperar.
+void tofPoll() {
+  static uint32_t last_scan = 0;
+  static uint32_t last_data = 0;
+  static bool scanned = false;
+  static uint8_t errors = 0;
+  const uint32_t now = millis();
+  if (!g_tof_present) {
+    if (scanned && now - last_scan < PORTA_SCAN_MS) return;
+    scanned = true;
+    last_scan = now;
+    if (!portaProbe(TOF_ADDR)) return;
+    g_tof.setBus(&Wire1);
+    g_tof.setTimeout(100);
+    if (g_tof.init()) {
+      g_tof.startContinuous();
+      g_tof_present = true;
+      errors = 0;
+      last_data = millis();
+    }
+    return;
+  }
+  const uint8_t ready = g_tof.readReg(VL53L0X::RESULT_INTERRUPT_STATUS) & 0x07;
+  if (g_tof.last_status != 0) {         // el sensor no responde
+    if (++errors >= 3) tofLost();
+  } else if (ready) {
+    errors = 0;
+    const uint16_t mm = g_tof.readRangeContinuousMillimeters();  // dato listo: no espera
+    if (g_tof.timeoutOccurred() || g_tof.last_status != 0) {
+      if (++errors >= 3) tofLost();
+    } else {
+      last_data = now;
+      const bool valid = mm < TOF_NO_TARGET;
+      g_tof_mm = valid ? static_cast<int16_t>(mm) : -1;
+      g_tof_ok = valid;
+    }
+  } else if (now - last_data > TOF_STALE_MS) {
+    tofLost();                           // reiniciarlo en la proxima busqueda
+  }
+}
+#endif
+
+#if defined(STAMPLC_ENV3)
+// --- Unit ENV-III: SHT30 (temperatura y humedad) y QMP6988 (presion) ---
+// Sin libreria: la de M5Stack espera 250 ms en cada lectura y arrastra otras cuatro. Aqui se
+// pide la medida, se vuelve a la tarea y se lee en una vuelta posterior.
+constexpr uint8_t SHT30_ADDR = 0x44;
+constexpr uint8_t QMP6988_ADDR = 0x70;
+constexpr uint8_t QMP6988_CHIP_ID = 0x5C;
+constexpr uint32_t ENV_PERIOD_MS = 1000;   // una lectura por segundo
+constexpr uint32_t ENV_RETRY_MS = 200;     // tras un fallo, repetir antes
+constexpr uint32_t ENV_MEASURE_MS = 20;    // el SHT30 tarda como mucho unos 15 ms
+constexpr uint8_t ENV_MAX_ERRORS = 3;      // fallos seguidos -> se da por desconectado
+
+volatile bool g_env_ok = false;        // %IX2.0: responden los dos chips, con lecturas validas
+volatile int16_t g_env_temp_dc = 0;    // %IW8: 0,1 C   (se conserva la ultima lectura buena)
+volatile uint16_t g_env_hum_dp = 0;    // %IW9: 0,1 %
+volatile uint16_t g_env_pres_dh = 0;   // %IW10: 0,1 hPa, presion absoluta
+
+bool portaWrite(uint8_t addr, uint8_t first, uint8_t second) {
+  Wire1.beginTransmission(addr);
+  Wire1.write(first);
+  Wire1.write(second);
+  return Wire1.endTransmission() == 0;
+}
+
+bool portaReceive(uint8_t addr, uint8_t *buf, uint8_t len) {
+  if (Wire1.requestFrom(addr, len) != len) return false;
+  for (uint8_t i = 0; i < len; ++i) buf[i] = static_cast<uint8_t>(Wire1.read());
+  return true;
+}
+
+bool portaReadRegs(uint8_t addr, uint8_t reg, uint8_t *buf, uint8_t len) {
+  Wire1.beginTransmission(addr);
+  Wire1.write(reg);
+  if (Wire1.endTransmission() != 0) return false;
+  return portaReceive(addr, buf, len);
+}
+
+// CRC-8 de Sensirion (polinomio 0x31, inicio 0xFF) de los dos bytes de un dato
+bool sht30CrcOk(const uint8_t *data) {
+  uint8_t crc = 0xFF;
+  for (int i = 0; i < 2; ++i) {
+    crc ^= data[i];
+    for (int b = 0; b < 8; ++b) {
+      crc = static_cast<uint8_t>((crc & 0x80) ? (crc << 1) ^ 0x31 : crc << 1);
+    }
+  }
+  return crc == data[2];
+}
+
+bool sht30Read(int16_t &temp_dc, uint16_t &hum_dp) {
+  uint8_t raw[6];
+  if (!portaReceive(SHT30_ADDR, raw, sizeof(raw))) return false;
+  if (!sht30CrcOk(&raw[0]) || !sht30CrcOk(&raw[3])) return false;
+  const uint32_t t = (static_cast<uint32_t>(raw[0]) << 8) | raw[1];
+  const uint32_t h = (static_cast<uint32_t>(raw[3]) << 8) | raw[4];
+  // T = -45 + 175 * t / 65535;  HR = 100 * h / 65535 (redondeados a decimas)
+  temp_dc = static_cast<int16_t>(static_cast<int32_t>((1750UL * t + 32767UL) / 65535UL) - 450);
+  hum_dp = static_cast<uint16_t>((1000UL * h + 32767UL) / 65535UL);
+  return true;
+}
+
+// Compensacion del QMP6988, adaptada de M5Unit-ENV (https://github.com/m5stack/M5Unit-ENV):
+//   MIT License. Copyright (c) 2021 M5Stack; Copyright (c) 2024 M5Stack Technology CO LTD
+//   Permission is hereby granted, free of charge, to any person obtaining a copy of this
+//   software and associated documentation files (the "Software"), to deal in the Software
+//   without restriction, including without limitation the rights to use, copy, modify, merge,
+//   publish, distribute, sublicense, and/or sell copies of the Software, and to permit persons
+//   to whom the Software is furnished to do so, subject to the following conditions: The above
+//   copyright notice and this permission notice shall be included in all copies or substantial
+//   portions of the Software. THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND,
+//   EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+//   FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR
+//   COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN
+//   ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE
+//   SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
+struct Qmp6988Cal {
+  int64_t a0, a1, a2, b00, bt1, bt2, bp1, b11, bp2, b12, b21, bp3;
+};
+Qmp6988Cal g_qmp_cal;
+
+int64_t qmpSigned16(const uint8_t *p) {
+  return static_cast<int16_t>((static_cast<uint16_t>(p[0]) << 8) | p[1]);
+}
+
+// Entero de 20 bits con signo: dos bytes y 4 bits sueltos
+int64_t qmpSigned20(const uint8_t *p, uint8_t low4) {
+  const int32_t v = (static_cast<int32_t>(p[0]) << 12) | (static_cast<int32_t>(p[1]) << 4) | low4;
+  return (v & 0x80000) ? v - 0x100000 : v;
+}
+
+void qmp6988Calibration(const uint8_t *r, Qmp6988Cal &c) {
+  c.b00 = qmpSigned20(&r[0], r[24] >> 4);
+  c.bt1 = 2982LL * qmpSigned16(&r[2]) + 107370906LL;
+  c.bt2 = 329854LL * qmpSigned16(&r[4]) + 108083093LL;
+  c.bp1 = 19923LL * qmpSigned16(&r[6]) + 1133836764LL;
+  c.b11 = 2406LL * qmpSigned16(&r[8]) + 118215883LL;
+  c.bp2 = 3079LL * qmpSigned16(&r[10]) - 181579595LL;
+  c.b12 = 6846LL * qmpSigned16(&r[12]) + 85590281LL;
+  c.b21 = 13836LL * qmpSigned16(&r[14]) + 79333336LL;
+  c.bp3 = 2915LL * qmpSigned16(&r[16]) + 157155561LL;
+  c.a0 = qmpSigned20(&r[18], r[24] & 0x0F);
+  c.a1 = 3608LL * qmpSigned16(&r[20]) - 1731677965LL;
+  c.a2 = 16889LL * qmpSigned16(&r[22]) - 87619360LL;
+}
+
+// Presion en 1/16 Pa a partir de los valores en bruto (ya restado 2^23)
+int32_t qmp6988Pressure16(const Qmp6988Cal &c, int64_t dp, int64_t dt) {
+  int64_t w1 = c.a1 * dt;
+  int64_t w2 = (c.a2 * dt) >> 14;
+  w2 = (w2 * dt) >> 10;
+  w2 = ((w1 + w2) / 32767) >> 19;
+  const int64_t tx = static_cast<int16_t>((c.a0 + w2) >> 4);  // temperatura en 1/256 C
+
+  w1 = c.bt1 * tx + ((c.bp1 * dp) >> 5);
+  int64_t w3 = (((c.bt2 * tx) >> 1) * tx) >> 8;
+  w3 += (((c.b11 * tx) >> 4) * dp) >> 1;
+  w3 += (((c.bp2 * dp) >> 13) * dp) >> 1;
+  w1 += w3 >> 14;
+  w3 = (((c.b12 * tx * tx) >> 22) * dp) >> 1;
+  w3 += (((((c.b21 * tx) >> 6) * dp) >> 23) * dp) >> 1;
+  w3 += ((((c.bp3 * dp) >> 12) * dp) >> 23) * dp;
+  w1 += w3 >> 15;
+  return static_cast<int32_t>(((w1 / 32767) >> 11) + c.b00);
+}
+
+bool qmp6988Begin() {
+  uint8_t id = 0;
+  if (!portaReadRegs(QMP6988_ADDR, 0xD1, &id, 1) || id != QMP6988_CHIP_ID) return false;
+  portaWrite(QMP6988_ADDR, 0xE0, 0xE6);     // reinicio: puede no contestar, es normal
+  vTaskDelay(pdMS_TO_TICKS(20));
+  uint8_t raw[25];
+  if (!portaReadRegs(QMP6988_ADDR, 0xD1, &id, 1) || id != QMP6988_CHIP_ID) return false;
+  if (!portaReadRegs(QMP6988_ADDR, 0xA0, raw, sizeof(raw))) return false;
+  qmp6988Calibration(raw, g_qmp_cal);
+  return portaWrite(QMP6988_ADDR, 0xF1, 0x02) &&  // filtro IIR, coeficiente 4
+         portaWrite(QMP6988_ADDR, 0xF5, 0xA0) &&  // una medida por segundo
+         portaWrite(QMP6988_ADDR, 0xF4, 0x33);    // T x1, P x8, medida continua
+}
+
+bool qmp6988Read(uint16_t &pres_dh) {
+  uint8_t ctrl = 0;
+  uint8_t raw[6];
+  // Si ya no esta en medida continua, se ha reiniciado (desconexion breve): hay que iniciarlo
+  if (!portaReadRegs(QMP6988_ADDR, 0xF4, &ctrl, 1) || (ctrl & 0x03) != 0x03) return false;
+  if (!portaReadRegs(QMP6988_ADDR, 0xF7, raw, sizeof(raw))) return false;
+  const int32_t p = (static_cast<int32_t>(raw[0]) << 16) | (static_cast<int32_t>(raw[1]) << 8) | raw[2];
+  const int32_t t = (static_cast<int32_t>(raw[3]) << 16) | (static_cast<int32_t>(raw[4]) << 8) | raw[5];
+  if (p == 0 || t == 0) return false;
+  const int32_t p16 = qmp6988Pressure16(g_qmp_cal, p - 8388608, t - 8388608);
+  if (p16 < 30000 * 16 || p16 > 110000 * 16) return false;  // fuera de 300-1100 hPa
+  pres_dh = static_cast<uint16_t>((p16 + 80) / 160);         // 1/16 Pa -> 0,1 hPa
+  return true;
+}
+
+void envPoll() {
+  static bool present = false;
+  static bool scanned = false;
+  static bool measuring = false;
+  static uint8_t errors = 0;
+  static uint32_t last_ms = 0;               // ultima busqueda o inicio de medida
+  static uint32_t wait_ms = 0;               // espera hasta la siguiente medida
+  const uint32_t now = millis();
+
+  if (!present) {
+    if (scanned && now - last_ms < PORTA_SCAN_MS) return;
+    scanned = true;
+    last_ms = now;
+    // Los dos chips: solo el 0x44 seria otra Unit (ENV-II, ENV-IV...)
+    if (!portaProbe(SHT30_ADDR) || !qmp6988Begin()) return;
+    present = true;
+    measuring = false;
+    errors = 0;
+    last_ms = millis();
+    wait_ms = ENV_RETRY_MS;                  // tiempo para la primera medida de presion
+    return;
+  }
+
+  bool failed = false;
+  if (!measuring) {
+    if (now - last_ms < wait_ms) return;
+    last_ms = now;
+    wait_ms = ENV_PERIOD_MS;
+    measuring = portaWrite(SHT30_ADDR, 0x24, 0x00);  // una medida, alta precision, sin retener el bus
+    failed = !measuring;
+  } else {
+    if (now - last_ms < ENV_MEASURE_MS) return;
+    measuring = false;
+    int16_t temp_dc = 0;
+    uint16_t hum_dp = 0;
+    uint16_t pres_dh = 0;
+    if (sht30Read(temp_dc, hum_dp) && qmp6988Read(pres_dh)) {
+      g_env_temp_dc = temp_dc;
+      g_env_hum_dp = hum_dp;
+      g_env_pres_dh = pres_dh;
+      g_env_ok = true;
+      errors = 0;
+    } else {
+      failed = true;
+    }
+  }
+  if (!failed) return;
+  wait_ms = ENV_RETRY_MS;
+  if (++errors >= ENV_MAX_ERRORS) {
+    present = false;                         // buscarla de nuevo dentro de 5 s
+    last_ms = now;
+    g_env_ok = false;
+  }
+}
+#endif
+
+#if defined(STAMPLC_PORTA)
+// Tarea propia en el nucleo 0: la deteccion y el arranque de los sensores (cientos de ms en el
+// ToF) no tocan el ciclo del PLC.
 void portaTask(void *) {
   Wire1.begin(PORTA_SDA, PORTA_SCL, 400000);
-  uint32_t last_scan = 0;
-  uint32_t last_data = 0;
-  bool scanned = false;
-  uint8_t errors = 0;
   for (;;) {
-    const uint32_t now = millis();
-    if (!g_tof_present) {
-      if (!scanned || now - last_scan >= PORTA_SCAN_MS) {
-        scanned = true;
-        last_scan = now;
-        if (portaProbe(TOF_ADDR)) {
-          g_tof.setBus(&Wire1);
-          g_tof.setTimeout(100);
-          if (g_tof.init()) {
-            g_tof.startContinuous();
-            g_tof_present = true;
-            errors = 0;
-            last_data = millis();
-          }
-        }
-      }
-    } else {
-      const uint8_t ready = g_tof.readReg(VL53L0X::RESULT_INTERRUPT_STATUS) & 0x07;
-      if (g_tof.last_status != 0) {         // el sensor no responde
-        if (++errors >= 3) tofLost();
-      } else if (ready) {
-        errors = 0;
-        const uint16_t mm = g_tof.readRangeContinuousMillimeters();  // dato listo: no espera
-        if (g_tof.timeoutOccurred() || g_tof.last_status != 0) {
-          if (++errors >= 3) tofLost();
-        } else {
-          last_data = now;
-          const bool valid = mm < TOF_NO_TARGET;
-          g_tof_mm = valid ? static_cast<int16_t>(mm) : -1;
-          g_tof_ok = valid;
-        }
-      } else if (now - last_data > TOF_STALE_MS) {
-        tofLost();                           // reiniciarlo en la proxima busqueda
-      }
-    }
+#if defined(STAMPLC_TOF)
+    tofPoll();
+#endif
+#if defined(STAMPLC_ENV3)
+    envPoll();
+#endif
     vTaskDelay(pdMS_TO_TICKS(10));
   }
 }
@@ -918,21 +1150,27 @@ void drawStatus(LovyanGFX &g) {
 #else
   const bool tof_on = false;
 #endif
+#if defined(STAMPLC_ENV3)
+  const bool env_on = g_env_ok;
+#else
+  const bool env_on = false;
+#endif
   uint8_t page = g_disp_sel;
-  if (page == PAGE_ENV || page > PAGE_ENV) page = PAGE_AUTO;  // ENV-III aun no disponible
+  if (page > PAGE_ENV) page = PAGE_AUTO;
   if (page == PAGE_AUTO) {
     static uint8_t auto_page = PAGE_BOARD;
     static uint32_t auto_ms = 0;
     const uint32_t now = millis();
     if (now - auto_ms >= PAGE_ROTATE_MS) {
       auto_ms = now;
-      for (int i = 0; i < 3; ++i) {  // siguiente pagina con algo conectado
-        auto_page = auto_page >= PAGE_TOF ? PAGE_BOARD : auto_page + 1;
+      for (int i = 0; i < 4; ++i) {  // siguiente pagina con algo conectado
+        auto_page = auto_page >= PAGE_ENV ? PAGE_BOARD : auto_page + 1;
         if (auto_page == PAGE_BOARD || (auto_page == PAGE_DS && ds_on) ||
-            (auto_page == PAGE_TOF && tof_on)) break;
+            (auto_page == PAGE_TOF && tof_on) || (auto_page == PAGE_ENV && env_on)) break;
       }
     }
-    if ((auto_page == PAGE_DS && !ds_on) || (auto_page == PAGE_TOF && !tof_on)) auto_page = PAGE_BOARD;
+    if ((auto_page == PAGE_DS && !ds_on) || (auto_page == PAGE_TOF && !tof_on) ||
+        (auto_page == PAGE_ENV && !env_on)) auto_page = PAGE_BOARD;
     page = auto_page;
   }
 
@@ -966,6 +1204,30 @@ void drawStatus(LovyanGFX &g) {
     }
 #else
     g.drawString("no activada", 100, 118);
+#endif
+  } else if (page == PAGE_ENV) {
+#if defined(STAMPLC_ENV3)
+    if (!g_env_ok) {
+      g.drawString("Ambiente", 4, 118);
+      g.drawString("no conectado", 100, 118);
+    } else {
+      // Temperatura, humedad y presion
+      const int t = g_env_temp_dc;
+      const int ta = t < 0 ? -t : t;
+      snprintf(buf, sizeof(buf), "%s%d.%d", t < 0 ? "-" : "", ta / 10, ta % 10);
+      const int tw = g.textWidth(buf);
+      g.drawString(buf, 4, 118);
+      g.drawCircle(4 + tw + 4, 113, 2, COL_WHITE);
+      g.drawString("C", 4 + tw + 8, 118);
+      const unsigned h = g_env_hum_dp;
+      snprintf(buf, sizeof(buf), "%u.%u %%", h / 10, h % 10);
+      g.drawString(buf, 84, 118);
+      snprintf(buf, sizeof(buf), "%u hPa", (g_env_pres_dh + 5U) / 10U);
+      g.drawString(buf, 160, 118);
+    }
+#else
+    g.drawString("Ambiente", 4, 118);
+    g.drawString("no activado", 100, 118);
 #endif
   } else {
     // Placa: temperatura, tension de alimentacion, corriente del conector IO
@@ -1482,7 +1744,7 @@ void hardwareInit() {
 #if defined(STAMPLC_OTA)
   otaStartTask();
 #endif
-#if defined(STAMPLC_TOF)
+#if defined(STAMPLC_PORTA)
   portaStartTask();
 #endif
 }
@@ -1543,6 +1805,14 @@ void updateInputBuffers() {
   // %IX1.7 ToF presente y con medida valida; %IW7 distancia en mm (-1 sin medida)
   setInputBit(1, 7, g_tof_ok);
   setInputWord(7, static_cast<IEC_UINT>(g_tof_mm));
+#endif
+#if defined(STAMPLC_ENV3)
+  // %IX2.0 ENV-III responde; %IW8 temperatura (0,1 C, con signo), %IW9 humedad (0,1 %),
+  // %IW10 presion absoluta (0,1 hPa)
+  setInputBit(2, 0, g_env_ok);
+  setInputWord(8, static_cast<IEC_UINT>(g_env_temp_dc));
+  setInputWord(9, g_env_hum_dp);
+  setInputWord(10, g_env_pres_dh);
 #endif
   setInputWord(3, g_rtc_hhmm);
   setInputWord(4, g_rtc_wday);

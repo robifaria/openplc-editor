@@ -31,6 +31,7 @@ This fork of [OpenPLC Editor](https://github.com/Autonomy-Logic/openplc-editor) 
 | Secure program upload over Wi-Fi (OTA), only in STOP | ✅ tested |
 | Unit ToF distance sensor (VL53L0X) on PORT.A, detected automatically, hot-pluggable | ✅ tested |
 | Display bottom line selectable from the program or Modbus (`%QW2`) | ✅ tested |
+| Unit ENV-III (temperature, humidity, pressure) on PORT.A, detected automatically, hot-pluggable, together with the Unit ToF | ✅ tested |
 | CAN, microSD | ❌ not implemented yet |
 
 Inputs and relays were checked with a multimeter on the relay contacts.
@@ -99,6 +100,18 @@ See [DS18B20 temperature probe](#ds18b20-temperature-probe).
 
 See [Unit ToF distance sensor](#unit-tof-distance-sensor).
 
+**Unit ENV-III on PORT.A (optional, detected automatically): read every second**
+
+| Signal | IEC address | Unit | Notes |
+|---|---|---|---|
+| ENV-III OK | `%IX2.0` | | 1 = both chips answer with valid readings |
+| Temperature | `%IW8` | 0.1 °C (`INT`) | 215 = 21.5 °C |
+| Humidity | `%IW9` | 0.1 % (`UINT`) | 452 = 45.2 % |
+| Pressure | `%IW10` | 0.1 hPa (`UINT`) | 10132 = 1013.2 hPa. Absolute pressure, not reduced to sea level |
+
+The last good reading is kept while the sensor does not answer: check `%IX2.0`. See
+[Unit ENV-III environment sensor](#unit-env-iii-environment-sensor).
+
 **RTC RX8130CE (`0x32`): read every 500 ms**
 
 | Signal | IEC address | Notes |
@@ -151,11 +164,13 @@ add a short `TON` (30–50 ms) in the program as debounce.
    | 20 … 25 | Digital Input | `%IX1.0` … `%IX1.5` |
    | 26 | Digital Input | `%IX1.6` (only with the DS18B20 probe) |
    | 27 | Digital Input | `%IX1.7` (only with the Unit ToF) |
+   | 28 | Digital Input | `%IX2.0` (only with the Unit ENV-III) |
    | 10 … 13 | Digital Output | `%QX0.0` … `%QX0.3` |
    | 14 … 17 | Digital Output | `%QX0.4` … `%QX0.7` |
    | 30 … 35 | Analog Input | `%IW0` … `%IW5` |
    | 36 | Analog Input | `%IW6` (only with the DS18B20 probe) |
    | 37 | Analog Input | `%IW7` (only with the Unit ToF) |
+   | 38, 39, 43 | Analog Input | `%IW8`, `%IW9`, `%IW10` (only with the Unit ENV-III) |
    | 40 … 41 | Analog Output | `%QW0` … `%QW1` |
    | 42 | Analog Output | `%QW2`: display page (optional, see [Status display](#status-display)) |
 
@@ -222,13 +237,20 @@ The ESP32-S3 only supports **2.4 GHz** Wi-Fi. For a wired connection, see
 | Coils (FC 01 / 05) | 7 | Display off (1 = off) |
 | Discrete inputs (FC 02) | 11 – 13 | RTC valid, RTC backup battery low, NTP synced |
 | Discrete inputs (FC 02) | 14 | DS18B20 probe OK |
+| Discrete inputs (FC 02) | 15 | Unit ToF OK |
+| Discrete inputs (FC 02) | 16 | Unit ENV-III OK |
 | Input registers (FC 04) | 0 – 2 | Temperature, supply voltage, IO socket current |
 | Input registers (FC 04) | 3 – 4 | RTC time (`HHMM`), weekday (1 = Monday … 7 = Sunday) |
 | Input registers (FC 04) | 5 | Wi-Fi signal in dBm, signed (see below) |
 | Input registers (FC 04) | 6 | DS18B20 temperature in 0.1 °C, signed |
+| Input registers (FC 04) | 7 | Unit ToF distance in mm, signed (−1 = no target) |
+| Input registers (FC 04) | 8 – 10 | Unit ENV-III: temperature in 0.1 °C (signed), humidity in 0.1 %, pressure in 0.1 hPa |
 | Holding registers (FC 16) | 0 – 1 | Set the RTC (see below) |
+| Holding registers (FC 06 / 16) | 2 | Display page (see [Status display](#status-display)) |
 
-Registers 0 (temperature), 2 (current), 5 (Wi-Fi signal) and 6 (DS18B20) are signed 16-bit values. A
+An address whose pin mapping row is missing answers with a Modbus "illegal data address" error.
+
+Registers 0 (temperature), 2 (current), 5 (Wi-Fi signal), 6 (DS18B20), 7 (ToF) and 8 (ENV-III temperature) are signed 16-bit values. A
 client that reads them as unsigned shows a negative value as 65536 plus that value: −73 dBm
 reads 65463. Set the client to signed 16-bit (`INT16`) or subtract 65536 from any value of
 32768 or more.
@@ -364,6 +386,32 @@ smooth them, average a few readings in the program. With nothing in front, or be
 
 The `VL53L0X` library (Pololu) is installed by the editor. To leave the sensor out of the
 firmware, add `STAMPLC_NO_TOF` to the board's `define` list in `hals.json`.
+
+## Unit ENV-III environment sensor
+
+M5Stack's **Unit ENV-III** (SHT30 temperature and humidity, QMP6988 pressure) plugs into
+**PORT.A**, alone or together with the Unit ToF through a passive Grove hub (such as M5Stack's
+1-to-3 HUB): their I2C addresses are different (`0x44` and `0x70`, against the ToF's `0x29`).
+An I2C multiplexer hub (PaHub) also uses `0x70` and is not supported.
+
+Like the ToF, it is looked for at start-up and every 5 s while it is missing, in the PORT.A
+task on core 0, and it can be plugged in with the board running. Both chips must answer, and
+the second one must identify itself as a QMP6988, so other units with an SHT30 at `0x44` (such
+as the ENV-II) are not taken for it. It is read once per second without waiting inside the
+reading. If it is unplugged, `%IX2.0` goes to 0 in about a second and `%IW8`–`%IW10` keep the
+last good values.
+
+Add the pin mapping rows `%IX2.0` and `%IW8`–`%IW10` (see [Getting started](#getting-started))
+to use the values in the program or over Modbus; without them, they are only shown on the
+display. As the editor assigns the addresses in row order, the rows of the DS18B20 and the ToF
+are needed too, and those of the DS18B20 drive G4 on PORT.C high, as explained above.
+
+The pressure is the absolute one at the sensor: weather reports give it reduced to sea level,
+which is about 1 hPa more for every 8 m of altitude. The temperature is the sensor's own:
+keep the unit away from the StamPLC and other sources of heat.
+
+No library is needed. To leave the sensor out of the firmware, add `STAMPLC_NO_ENV3` to the
+board's `define` list in `hals.json`.
 
 ## RUN / STOP and upload over Wi-Fi (OTA)
 
@@ -526,7 +574,7 @@ firmware itself, not by the PLC program, and refreshes every 500 ms:
 | 2 | IP address, `Conectando...`, `Sin red` (Wi-Fi) or `Sin cable` (Ethernet); on the right the PLC state: `RUN` (green), `STOP` (red) or `OTA nn%` (orange) during an upload over Wi-Fi |
 | IN | Inputs 1–8, green = active |
 | OUT | Relays 1–4, red = on |
-| Bottom | Selected with `%QW2` (below). By default it rotates every 4 s through: board temperature, supply voltage and IO socket current; `Sonda` and the DS18B20 temperature, when the probe is found; `Distancia` and the Unit ToF distance in mm, when the sensor is found |
+| Bottom | Selected with `%QW2` (below). By default it rotates every 4 s through: board temperature, supply voltage and IO socket current; `Sonda` and the DS18B20 temperature, when the probe is found; `Distancia` and the Unit ToF distance in mm, when the sensor is found; temperature, humidity and pressure of the Unit ENV-III, when it is found |
 
 It runs in its own task on core 0, so it does not slow down the PLC scan (core 1).
 
@@ -538,7 +586,7 @@ It runs in its own task on core 0, so it does not slow down the PLC scan (core 1
 | 1 | Board: temperature, supply voltage, IO socket current |
 | 2 | DS18B20 probe (`no activada` / `sin lectura` when not available) |
 | 3 | Unit ToF distance (`no conectado` / `sin medida` when not available) |
-| 4 | Reserved (ENV-III); for now it behaves as 0 |
+| 4 | Unit ENV-III: temperature, humidity, pressure (`Ambiente` `no conectado` when not available) |
 
 The program can set it, for example to change page with button C, or it can be written
 over Modbus while the program does not use it. In STOP the runtime clears all outputs, so the
@@ -568,7 +616,7 @@ the SPI bus (CS G10, kept high). The backlight is P7 of the PI4IOE5V6408 (active
 | File | Purpose |
 |---|---|
 | `src/backend/shared/firmware/hals.json` | Board entry `M5Stack StamPLC` (core `esp32:esp32`, FQBN options `CDCOnBoot=cdc`, `USBMode=hwcdc`, `FlashSize=8M`, `PartitionScheme=default_8MB`); UARTs `Serial` and `Serial1`, RS485 enable pin `Serial1: 46`; network interfaces `Wi-Fi` and `Ethernet`; time zone `STAMPLC_TZ`; automatic Ethernet `MBTCP_WIFI_ETH_AUTO` |
-| `resources/sources/hal/stamplc.cpp` | Hardware layer over I2C: AW9523B (inputs, relays), PI4IOE5V6408 (buttons, RGB LED), LM75B and INA226 (sensors), RX8130CE (RTC and backup charging, NTP sync over Wi-Fi or the W5500), DS18B20 on PORT.C, Unit ToF (VL53L0X) on PORT.A detected automatically, ST7789V2 status display (M5GFX) with the RUN/STOP state and a selectable bottom line; secure OTA over Wi-Fi (own protocol: challenge-response, encrypted transfer, SHA-256 check; only in STOP); RS485 pins of `Serial1`; W5500 on the StamPLC-Bus (chip select, link state; with Ethernet the display image is sent from the PLC task so it never meets the W5500 on the bus) |
+| `resources/sources/hal/stamplc.cpp` | Hardware layer over I2C: AW9523B (inputs, relays), PI4IOE5V6408 (buttons, RGB LED), LM75B and INA226 (sensors), RX8130CE (RTC and backup charging, NTP sync over Wi-Fi or the W5500), DS18B20 on PORT.C, Unit ToF (VL53L0X) and Unit ENV-III (SHT30, QMP6988) on PORT.A detected automatically, ST7789V2 status display (M5GFX) with the RUN/STOP state and a selectable bottom line; secure OTA over Wi-Fi (own protocol: challenge-response, encrypted transfer, SHA-256 check; only in STOP); RS485 pins of `Serial1`; W5500 on the StamPLC-Bus (chip select, link state; with Ethernet the display image is sent from the PLC task so it never meets the W5500 on the bus) |
 | `src/backend/shared/packages/arduino-dependencies.ts` | Adds `M5GFX@0.3.1` and `VL53L0X@1.3.1` to the libraries the editor installs at startup |
 | `resources/sources/Baremetal/modbus_tcp.h` | Board option `MBTCP_WIFI_ETH_AUTO`: builds Wi-Fi and the WIZnet Ethernet library together (generic boards only) |
 | `resources/sources/Baremetal/modbus_tcp.cpp` | With `MBTCP_WIFI_ETH_AUTO`: at start-up use the SPI Ethernet module if it has a cable, otherwise Wi-Fi; the Modbus TCP server listens on the one chosen. Fix for any ESP32 board with an SPI Ethernet module: with no MAC in the project, use one derived from the chip's factory MAC instead of an invalid one (with which DHCP never answers) |

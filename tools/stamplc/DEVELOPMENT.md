@@ -71,6 +71,10 @@ Firmware size with everything: about 1.11 MB of 3.3 MB (`default_8MB`, two OTA s
   in `openplc.h` are only defaults) and can have size 0, so an address without a row may be
   outside the table. Never index them directly: use `setInputBit`, `setInputWord`,
   `outputWord` and `plcOutput`, which check the size and `nullptr`.
+- **PORT.A sensors:** one function per sensor (`tofPoll`, `envPoll`), called in turn every
+  10 ms by the same task. They must not wait: start the measurement, return, read it on a later
+  call (a wait in one delays the other). The ENV-III is driven without a library; its pressure
+  formula comes from M5Unit-ENV (MIT, notice in the HAL).
 - **Pin mapping:** `NUM_ANALOG_INPUT` etc. are **row counts**, and the editor assigns addresses
   **in row order**: a higher address needs all the rows before it. Pin numbers are only labels.
 - **RUN/STOP:** owned by the runtime (FC 0x46 status, FC 0x4B set). In STOP every output,
@@ -95,7 +99,7 @@ input register / holding register = word number.
 | `%IX1.5` | 25 | NTP synced | used |
 | `%IX1.6` | 26 | DS18B20 OK (enables the probe) | used |
 | `%IX1.7` | 27 | Unit ToF OK | used |
-| `%IX2.0` | 28 | ENV-III OK | **reserved** |
+| `%IX2.0` | 28 | ENV-III OK | used |
 | `%QX0.0`–`%QX0.3` | 10–13 | Relays 1–4 | used |
 | `%QX0.4`–`%QX0.6` | 14–16 | RGB LED | used |
 | `%QX0.7` | 17 | Display off | used |
@@ -107,24 +111,22 @@ input register / holding register = word number.
 | `%IW5` | 35 | Wi-Fi RSSI, dBm | used |
 | `%IW6` | 36 | DS18B20 temperature, 0.1 °C (enables the probe) | used |
 | `%IW7` | 37 | Unit ToF distance, mm (−1 no target) | used |
-| `%IW8`–`%IW10` | 38, 39, 43 (suggested) | ENV-III temperature 0.1 °C, humidity 0.1 %, pressure 0.1 hPa | **reserved** |
+| `%IW8`–`%IW10` | 38, 39, 43 | ENV-III temperature 0.1 °C, humidity 0.1 %, pressure 0.1 hPa (absolute) | used |
 | `%QW0`–`%QW1` | 40–41 | RTC set (seconds since 2000, local) | used |
-| `%QW2` | 42 | Display page: 0 auto, 1 board, 2 DS18B20, 3 ToF, 4 ENV-III | used (4 reserved) |
+| `%QW2` | 42 | Display page: 0 auto, 1 board, 2 DS18B20, 3 ToF, 4 ENV-III | used |
 
-Pin labels must be unique across all types: the ENV-III analog rows cannot reuse 40–42
-(taken by the analog outputs); pick free labels such as 38, 39 and 43.
+Pin labels must be unique across all types: the ENV-III analog rows cannot use 40–42 (taken
+by the analog outputs), hence 38, 39 and 43. Next free: `%IX2.1`, `%IW11`, `%QW3`.
 
 ## Options (`define` list in `hals.json`)
 
 `STAMPLC_TZ` (POSIX time zone), `MBTCP_WIFI_ETH_AUTO` (Ethernet if the W5500 has a cable),
 `STAMPLC_NTP_SERVER1` / `STAMPLC_NTP_SERVER2` (after the gateway; default `pool.ntp.org`,
 `time.google.com`), `STAMPLC_1WIRE_PIN` (5) / `STAMPLC_1WIRE_PWR_PIN` (4),
-`STAMPLC_NO_DISPLAY`, `STAMPLC_NO_OTA`, `STAMPLC_NO_TOF`.
+`STAMPLC_NO_DISPLAY`, `STAMPLC_NO_OTA`, `STAMPLC_NO_TOF`, `STAMPLC_NO_ENV3`.
 
 ## Pending
 
-- ENV-III (SHT30 0x44 + QMP6988 0x70) on PORT.A, auto-detected like the ToF, sharing the
-  connector through a Grove hub; display page 4.
 - `STAMPLC_NO_DS18B20`: today the ToF rows force the DS18B20 rows (row order), which drive G4
   high; also document the configurable 1-Wire pins and an external-power option.
 - Web page on the board to upload firmware and set the network (same crypto as the script).
@@ -133,5 +135,5 @@ Pin labels must be unique across all types: the ENV-III analog rows cannot reuse
 
 ## Last state
 
-Branch `stamplc` at `a56f46008` (board picture). Everything listed as ✅ in `STAMPLC.md` is
+Last module: Unit ENV-III on PORT.A (see `git log`). Everything listed as ✅ in `STAMPLC.md` is
 tested on the board.
