@@ -209,6 +209,10 @@ add a short `TON` (30–50 ms) in the program as debounce.
    address, in the **Location** of your program variables: the editor resolves it at every
    compile, so a variable follows its row if the rows move. Then compile and upload over USB.
 
+   To put an alias in a Location, open its list, **type the alias in the text box** at the top
+   and press **Add custom value** with the mouse. Do not pick an entry such as `%IX0.0 (IN1)`:
+   that stores the address, and the variable would not follow its row.
+
 ## Modbus TCP over Wi-Fi
 
 The ESP32-S3 only supports **2.4 GHz** Wi-Fi. For a wired connection, see

@@ -145,5 +145,16 @@ by the analog outputs), hence 38, 39 and 43. Next free: `%IX2.1`, `%IW11`, `%QW3
 
 ## Last state
 
-Last module: Unit ENV-III on PORT.A (see `git log`). Everything listed as ✅ in `STAMPLC.md` is
-tested on the board.
+Last module: optional sensor rows found by pin number, build check for the basic rows,
+`list_io.py` and aliases in the docs (see `git log`). Tested on the board: all rows; DS18B20
+rows removed (ToF and ENV-III followed their rows, read over Modbus); a basic row removed (the
+build stops with the `StamPLC pin mapping` error); program variables bound to aliases (same
+addresses in `generated.hpp`, relays follow the buttons). Everything listed as ✅ in
+`STAMPLC.md` is tested on the board.
+
+Editor behaviour worth knowing: in the variables table, the **Location** list offers pin-mapping
+entries as `%IX0.0 (IN1)` and picking one stores the **address**, not the alias (by design, see
+`location-dropdown-options.ts`). To store the alias, type it in the list's text box and press
+**Add custom value** (the button is disabled while the box is empty; Enter may pick the
+highlighted address instead). The file then reads `IN0 : BOOL AT IN1;`, and the editor resolves
+it at every compile.
