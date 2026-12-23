@@ -158,29 +158,56 @@ add a short `TON` (30–50 ms) in the program as debounce.
    assigns the addresses below. They are required: without them the compiler reports
    that nothing produces `%IX` / `%QX`.
 
-   | Pin | Type | Address |
-   |---|---|---|
-   | 0 … 7 | Digital Input | `%IX0.0` … `%IX0.7` |
-   | 20 … 25 | Digital Input | `%IX1.0` … `%IX1.5` |
-   | 26 | Digital Input | `%IX1.6` (only with the DS18B20 probe) |
-   | 27 | Digital Input | `%IX1.7` (only with the Unit ToF) |
-   | 28 | Digital Input | `%IX2.0` (only with the Unit ENV-III) |
-   | 10 … 13 | Digital Output | `%QX0.0` … `%QX0.3` |
-   | 14 … 17 | Digital Output | `%QX0.4` … `%QX0.7` |
-   | 30 … 35 | Analog Input | `%IW0` … `%IW5` |
-   | 36 | Analog Input | `%IW6` (only with the DS18B20 probe) |
-   | 37 | Analog Input | `%IW7` (only with the Unit ToF) |
-   | 38, 39, 43 | Analog Input | `%IW8`, `%IW9`, `%IW10` (only with the Unit ENV-III) |
-   | 40 … 41 | Analog Output | `%QW0` … `%QW1` |
-   | 42 | Analog Output | `%QW2`: display page (optional, see [Status display](#status-display)) |
+   | Pin | Type | Address | Suggested alias |
+   |---|---|---|---|
+   | 0 … 7 | Digital Input | `%IX0.0` … `%IX0.7` | `IN1` … `IN8` |
+   | 20 … 25 | Digital Input | `%IX1.0` … `%IX1.5` | `BTN_A`, `BTN_B`, `BTN_C`, `RTC_OK`, `RTC_PILA_BAJA`, `NTP_OK` |
+   | 26 | Digital Input | `%IX1.6` (only with the DS18B20 probe) | `DS_OK` |
+   | 27 | Digital Input | `%IX1.7` (only with the Unit ToF) | `TOF_OK` |
+   | 28 | Digital Input | `%IX2.0` (only with the Unit ENV-III) | `ENV_OK` |
+   | 10 … 13 | Digital Output | `%QX0.0` … `%QX0.3` | `RELE1` … `RELE4` |
+   | 14 … 17 | Digital Output | `%QX0.4` … `%QX0.7` | `LED_ROJO`, `LED_VERDE`, `LED_AZUL`, `PANTALLA_OFF` |
+   | 30 … 35 | Analog Input | `%IW0` … `%IW5` | `TEMP_PLACA`, `VIN_MV`, `CORRIENTE_MA`, `HORA_HHMM`, `DIA_SEMANA`, `WIFI_RSSI` |
+   | 36 | Analog Input | `%IW6` (only with the DS18B20 probe) | `DS_TEMP` |
+   | 37 | Analog Input | `%IW7` (only with the Unit ToF) | `TOF_MM` |
+   | 38, 39, 43 | Analog Input | `%IW8`, `%IW9`, `%IW10` (only with the Unit ENV-III) | `ENV_TEMP`, `ENV_HUM`, `ENV_PRES` |
+   | 40 … 41 | Analog Output | `%QW0` … `%QW1` | `RTC_SET_H`, `RTC_SET_L` |
+   | 42 | Analog Output | `%QW2`: display page (optional, see [Status display](#status-display)) | `PANTALLA_PAGINA` |
 
-   The pin numbers are only labels (the HAL uses the channel index). Pin numbers must be
-   unique across inputs and outputs.
+   Pin numbers must be unique across inputs and outputs. The rows of the optional sensors
+   (DS18B20, Unit ToF, Unit ENV-III) are **identified by their pin number**: 26 and 36 are
+   always the DS18B20, 27 and 37 the ToF, and 28, 38, 39 and 43 the ENV-III. Leave out the
+   ones you do not use: the editor closes the gap, so the rows below move up, and each value
+   follows its own row. **The address of a value is the one the editor shows in its row**; the
+   ones in this document are those with all the rows. After adding or removing rows, check the
+   addresses in your program and in your Modbus clients.
+
+   **Recommended: keep all the rows**, even for sensors that are not connected: their "OK"
+   input reads 0 and nothing else happens, and the addresses never move. The only reason to
+   remove rows is to free G4/G5 for something else: without the DS18B20 rows (26 and 36) the
+   probe code is left out and those pins are not touched (see
+   [DS18B20 temperature probe](#ds18b20-temperature-probe)).
+
+   To see where each signal is in a project, run (it only reads the project):
+
+   ```bash
+   python3 tools/stamplc/list_io.py ~/path/to/project
+   ```
+
+   It prints, row by row, the program address, the Modbus table and number, the alias and the
+   signal the firmware puts there, and warns if the pin mapping does not match the firmware.
+
+   The other rows (0 … 25, 30 … 35 and the outputs) are always needed, in this order and
+   before the optional ones; their pin numbers are only labels. If an optional row ends up
+   among them (for example, because a basic row was deleted), the build stops with a
+   `StamPLC pin mapping` error instead of mixing values.
 
    The addresses work over Modbus even if no program variable uses them; declare variables
    only for the signals your program needs.
 
-4. Use those addresses in your program variables, then compile and upload over USB.
+4. Fill the **Alias** column (the table above has suggestions) and put the alias, not the
+   address, in the **Location** of your program variables: the editor resolves it at every
+   compile, so a variable follows its row if the rows move. Then compile and upload over USB.
 
 ## Modbus TCP over Wi-Fi
 
@@ -248,7 +275,9 @@ The ESP32-S3 only supports **2.4 GHz** Wi-Fi. For a wired connection, see
 | Holding registers (FC 16) | 0 – 1 | Set the RTC (see below) |
 | Holding registers (FC 06 / 16) | 2 | Display page (see [Status display](#status-display)) |
 
-An address whose pin mapping row is missing answers with a Modbus "illegal data address" error.
+These are the addresses with all the pin mapping rows. Without the rows of some optional
+sensors, the ones after them move down (see [Getting started](#getting-started)). An address
+beyond the last row answers with a Modbus "illegal data address" error.
 
 Registers 0 (temperature), 2 (current), 5 (Wi-Fi signal), 6 (DS18B20), 7 (ToF) and 8 (ENV-III temperature) are signed 16-bit values. A
 client that reads them as unsigned shows a negative value as 65536 plus that value: −73 dBm
@@ -351,10 +380,9 @@ from data to VCC: powered at 5 V, they would put 5 V on an ESP32 pin. Powering t
 from G4 keeps everything at 3.3 V (a DS18B20 draws at most 1.5 mA). Use a board with a
 pull-up (4.7 kΩ is standard; 10 kΩ works for short wires), or add one between DQ and VDD.
 
-The probe is enabled when the pin mapping reaches `%IW6` (7 or more analog inputs) or
-`%IX1.6` (15 or more digital inputs), see [Getting started](#getting-started). Otherwise its
-code is left out of the firmware and G4 and G5 are not touched, so PORT.C stays free for
-other uses. Only one probe is read (the first one found on the bus). It is read every
+The probe is enabled when the pin mapping has the row with pin 26 or the one with pin 36, see
+[Getting started](#getting-started). Otherwise its code is left out of the firmware and G4 and
+G5 are not touched, so PORT.C stays free for other uses. Only one probe is read (the first one found on the bus). It is read every
 second without stopping the PLC scan; if it stops answering, `%IX1.6` goes to 0 and the
 HAL looks for it again every 5 s. The `OneWire` and `DallasTemperature` libraries are
 installed by the editor.
@@ -374,10 +402,9 @@ last result when it is ready. All of this runs in a separate task on core 0, so 
 never waits for the sensor. If it is unplugged, it is noticed within a second (`%IX1.7` = 0,
 `%IW7` = −1) and it is found again within 5 s of plugging it back.
 
-Add the pin mapping rows `%IX1.7` and `%IW7` (see [Getting started](#getting-started)) to use
-the values in the program or over Modbus. Because the editor assigns the addresses in row
-order, those rows also need `%IX1.6` and `%IW6`, which turn the DS18B20 code on: G4 on
-PORT.C is then driven high (3.3 V). Leave PORT.C free, or with the probe, when using them.
+Add the pin mapping rows with pins 27 and 37 (see [Getting started](#getting-started)) to use
+the values in the program or over Modbus. The rows of the DS18B20 are not needed; without them
+the ToF addresses are `%IX1.6` and `%IW6`.
 
 Accuracy: about ±3 % with the default 33 ms per measurement; readings move by a few mm from
 one to the next, more below about 3 cm, on dark or small targets and in strong sunlight. To
@@ -401,10 +428,10 @@ as the ENV-II) are not taken for it. It is read once per second without waiting 
 reading. If it is unplugged, `%IX2.0` goes to 0 in about a second and `%IW8`–`%IW10` keep the
 last good values.
 
-Add the pin mapping rows `%IX2.0` and `%IW8`–`%IW10` (see [Getting started](#getting-started))
+Add the pin mapping rows with pins 28, 38, 39 and 43 (see [Getting started](#getting-started))
 to use the values in the program or over Modbus; without them, they are only shown on the
-display. As the editor assigns the addresses in row order, the rows of the DS18B20 and the ToF
-are needed too, and those of the DS18B20 drive G4 on PORT.C high, as explained above.
+display. The rows of the DS18B20 and the ToF are not needed; without them the addresses are
+lower, as shown by the editor.
 
 The pressure is the absolute one at the sensor: weather reports give it reduced to sea level,
 which is about 1 hPa more for every 8 m of altitude. The temperature is the sensor's own:

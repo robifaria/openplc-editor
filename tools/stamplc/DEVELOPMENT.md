@@ -76,7 +76,11 @@ Firmware size with everything: about 1.11 MB of 3.3 MB (`default_8MB`, two OTA s
   call (a wait in one delays the other). The ENV-III is driven without a library; its pressure
   formula comes from M5Unit-ENV (MIT, notice in the HAL).
 - **Pin mapping:** `NUM_ANALOG_INPUT` etc. are **row counts**, and the editor assigns addresses
-  **in row order**: a higher address needs all the rows before it. Pin numbers are only labels.
+  **in row order**: deleting a row moves the ones below it up. `PINMASK_DIN` / `PINMASK_AIN`
+  carry the pin numbers in the same order. The optional sensors are found by pin number at
+  compile time (`stamplcPinRow`, `ROW_*`) and written with `setInputBitRow` /
+  `setInputWordRow`, so each value follows its row; do the same for new ones. The basic rows
+  and the outputs use fixed addresses.
 - **RUN/STOP:** owned by the runtime (FC 0x46 status, FC 0x4B set). In STOP every output,
   coil and `%QW` is set to 0 **every scan**, so outputs cannot carry commands in STOP; the
   RTC set (`%QW0/1`) and the display page (`%QW2`) only work in RUN. Modbus success byte for
@@ -87,8 +91,15 @@ Firmware size with everything: about 1.11 MB of 3.3 MB (`default_8MB`, two OTA s
 
 ## Addresses: used and reserved
 
+Addresses with all the rows present; those of the optional sensors (pins 26–28, 36–39, 43)
+depend on which rows the project has, the pin number does not.
+
 Modbus offsets are the same numbers: discrete input = byte × 8 + bit (`%IX1.7` → 15),
 input register / holding register = word number.
+
+`tools/stamplc/list_io.py PROJECT` prints this table for a given project and checks it against
+what the HAL expects (basic rows by position, optional rows by pin). Its `BASICAS` and
+`OPCIONALES` lists must be kept in step with the HAL when a signal is added.
 
 | Address | Pin label | Content | Status |
 |---|---|---|---|
@@ -127,8 +138,7 @@ by the analog outputs), hence 38, 39 and 43. Next free: `%IX2.1`, `%IW11`, `%QW3
 
 ## Pending
 
-- `STAMPLC_NO_DS18B20`: today the ToF rows force the DS18B20 rows (row order), which drive G4
-  high; also document the configurable 1-Wire pins and an external-power option.
+- DS18B20: document the configurable 1-Wire pins and an external-power option.
 - Web page on the board to upload firmware and set the network (same crypto as the script).
 - Fixed IP over Wi-Fi: argument order of the generic `WiFi.config()` call (untested).
 - Modbus master over RS485, CAN, microSD.

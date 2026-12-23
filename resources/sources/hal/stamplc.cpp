@@ -116,14 +116,65 @@ volatile int8_t g_ota_pct = -1;      // -1 sin subida; 0..100 durante la subida
 #define STAMPLC_1WIRE_PWR_PIN 4
 #endif
 
-// La sonda se activa si el pin mapping llega a %IW6 (7 o mas entradas analogicas) o a
-// %IX1.6 (15 o mas digitales). Si no, no se incluye y G4/G5 no se tocan.
-#if (defined(NUM_ANALOG_INPUT) && NUM_ANALOG_INPUT >= 7) || \
-    (defined(NUM_DISCRETE_INPUT) && NUM_DISCRETE_INPUT >= 15)
-#define STAMPLC_USE_DS18B20
-#endif
+// --- Filas de los sensores opcionales ---
+// El editor da las direcciones por posicion y pasa los numeros de pin de las filas, en el
+// mismo orden, en PINMASK_DIN y PINMASK_AIN (defines.h). El numero de pin identifica al
+// sensor: se busca su fila y su posicion es la direccion (la fila 6 es %IW6; la 14, %IX1.6).
+// Asi, si se borra una fila y las demas se corren, cada dato sigue a la suya.
+// La lista se lee como texto para que una fila con el pin en blanco no rompa la compilacion.
+#define STAMPLC_LIST_TEXT_(...) #__VA_ARGS__
+#define STAMPLC_LIST_TEXT(...) STAMPLC_LIST_TEXT_(__VA_ARGS__)
 
 namespace {
+
+// Posicion (desde 0) del pin en la lista, o -1 si no esta. Se calcula al compilar.
+constexpr int stamplcPinRow(const char *list, int pin) {
+  int row = 0;
+  int value = -1;
+  bool number = true;
+  for (;; ++list) {
+    const char c = *list;
+    if (c == ',' || c == '\0') {
+      if (number && value == pin) return row;
+      if (c == '\0') return -1;
+      ++row;
+      value = -1;
+      number = true;
+    } else if (c >= '0' && c <= '9') {
+      value = (value < 0 ? 0 : value) * 10 + (c - '0');
+    } else if (c != ' ') {
+      number = false;
+    }
+  }
+}
+
+constexpr int ROW_DS_OK     = stamplcPinRow(STAMPLC_LIST_TEXT(PINMASK_DIN), 26);
+constexpr int ROW_TOF_OK    = stamplcPinRow(STAMPLC_LIST_TEXT(PINMASK_DIN), 27);
+constexpr int ROW_ENV_OK    = stamplcPinRow(STAMPLC_LIST_TEXT(PINMASK_DIN), 28);
+constexpr int ROW_DS_TEMP   = stamplcPinRow(STAMPLC_LIST_TEXT(PINMASK_AIN), 36);
+constexpr int ROW_TOF_MM    = stamplcPinRow(STAMPLC_LIST_TEXT(PINMASK_AIN), 37);
+constexpr int ROW_ENV_TEMP  = stamplcPinRow(STAMPLC_LIST_TEXT(PINMASK_AIN), 38);
+constexpr int ROW_ENV_HUM   = stamplcPinRow(STAMPLC_LIST_TEXT(PINMASK_AIN), 39);
+constexpr int ROW_ENV_PRES  = stamplcPinRow(STAMPLC_LIST_TEXT(PINMASK_AIN), 43);
+
+// Las filas basicas (entradas, botones, RTC, NTP, medidas de la placa) van por posicion fija,
+// asi que tienen que estar todas y antes que las opcionales. Si una opcional queda entre
+// ellas (porque se borro una basica), los datos se pisarian: se para la compilacion.
+constexpr int STAMPLC_BASIC_DIN_ROWS = 14;  // pines 0..7 y 20..25 -> %IX0.0 .. %IX1.5
+constexpr int STAMPLC_BASIC_AIN_ROWS = 6;   // pines 30..35 -> %IW0 .. %IW5
+constexpr bool stamplcRowOk(int row, int basic) { return row < 0 || row >= basic; }
+static_assert(stamplcRowOk(ROW_DS_OK, STAMPLC_BASIC_DIN_ROWS) &&
+              stamplcRowOk(ROW_TOF_OK, STAMPLC_BASIC_DIN_ROWS) &&
+              stamplcRowOk(ROW_ENV_OK, STAMPLC_BASIC_DIN_ROWS),
+              "StamPLC pin mapping: faltan filas basicas de Digital Input (pines 0..7 y 20..25) "
+              "o una fila opcional (26, 27, 28) esta antes que ellas");
+static_assert(stamplcRowOk(ROW_DS_TEMP, STAMPLC_BASIC_AIN_ROWS) &&
+              stamplcRowOk(ROW_TOF_MM, STAMPLC_BASIC_AIN_ROWS) &&
+              stamplcRowOk(ROW_ENV_TEMP, STAMPLC_BASIC_AIN_ROWS) &&
+              stamplcRowOk(ROW_ENV_HUM, STAMPLC_BASIC_AIN_ROWS) &&
+              stamplcRowOk(ROW_ENV_PRES, STAMPLC_BASIC_AIN_ROWS),
+              "StamPLC pin mapping: faltan filas basicas de Analog Input (pines 30..35) "
+              "o una fila opcional (36, 37, 38, 39, 43) esta antes que ellas");
 // --- AW9523B (entradas optoacopladas y relés) ---
 constexpr uint8_t REG_INPUT_P0    = 0x00;
 constexpr uint8_t REG_INPUT_P1    = 0x01;
@@ -214,6 +265,15 @@ void setInputWord(unsigned idx, IEC_UINT value) {
   if (idx >= MAX_ANALOG_INPUT) return;
   IEC_UINT *slot = int_input[idx];
   if (slot != nullptr) *slot = value;
+}
+
+// Lo mismo por fila (ROW_*); -1 = esa fila no esta en el pin mapping: no hace nada
+void setInputBitRow(int row, bool value) {
+  if (row >= 0) setInputBit(row / 8, row % 8, value);
+}
+
+void setInputWordRow(int row, IEC_UINT value) {
+  if (row >= 0) setInputWord(row, value);
 }
 
 // Hueco de %QW, o nullptr si no existe
@@ -584,19 +644,16 @@ void ntpUpdate(uint32_t now) {
   g_ntp_synced = g_ntp_ever && (now - g_ntp_last_ms) < NTP_VALID_MS;
 }
 
-// --- Sonda DS18B20 (1-Wire) en el PORT.C: %IW6 (0,1 C) y %IX1.6 (sonda OK) ---
-// Solo si el pin mapping llega a %IW6 o %IX1.6 (STAMPLC_USE_DS18B20). G4 alimenta la sonda
+// --- Sonda DS18B20 (1-Wire) en el PORT.C: temperatura (0,1 C) y sonda OK ---
+// Solo si el pin mapping tiene la fila 26 o la 36; si no, G4/G5 no se tocan. G4 alimenta la sonda
 // a 3,3 V para que su pull-up no lleve 5 V al ESP32. Sin bloquear: se pide la conversion
 // y se lee en la siguiente vuelta (12 bits = 750 ms).
 constexpr uint32_t DS_PERIOD_MS = 1000;
 constexpr uint32_t DS_RETRY_MS  = 5000;  // sin sonda: volver a buscarla
 OneWire g_ow;
 DallasTemperature g_ds(&g_ow);
-#if defined(STAMPLC_USE_DS18B20)
-constexpr bool g_ds_enabled = true;
-#else
-constexpr bool g_ds_enabled = false;  // el compilador descarta el codigo de la sonda
-#endif
+// Si es false, el compilador descarta el codigo de la sonda
+constexpr bool g_ds_enabled = ROW_DS_OK >= 0 || ROW_DS_TEMP >= 0;
 bool g_ds_present = false;
 bool g_ds_tried = false;
 bool g_ds_ok = false;          // %IX1.6
@@ -1798,21 +1855,23 @@ void updateInputBuffers() {
   setInputBit(1, 4, g_rtc_bat_low);
   // %IX1.5: hora sincronizada por NTP en las ultimas 3 h
   setInputBit(1, 5, g_ntp_synced);
-  // --- Sonda DS18B20: %IX1.6 responde, %IW6 temperatura (0,1 C, entero con signo) ---
-  setInputBit(1, 6, g_ds_ok);
-  setInputWord(6, static_cast<IEC_UINT>(g_ds_temp_dc));
+  // --- Sensores opcionales: cada dato va a la direccion de su fila (ROW_*). Entre parentesis,
+  // la direccion con todas las filas de STAMPLC.md ---
+  // Sonda DS18B20: responde (%IX1.6), temperatura (0,1 C, entero con signo) (%IW6)
+  setInputBitRow(ROW_DS_OK, g_ds_ok);
+  setInputWordRow(ROW_DS_TEMP, static_cast<IEC_UINT>(g_ds_temp_dc));
 #if defined(STAMPLC_TOF)
-  // %IX1.7 ToF presente y con medida valida; %IW7 distancia en mm (-1 sin medida)
-  setInputBit(1, 7, g_tof_ok);
-  setInputWord(7, static_cast<IEC_UINT>(g_tof_mm));
+  // ToF presente y con medida valida (%IX1.7); distancia en mm, -1 sin medida (%IW7)
+  setInputBitRow(ROW_TOF_OK, g_tof_ok);
+  setInputWordRow(ROW_TOF_MM, static_cast<IEC_UINT>(g_tof_mm));
 #endif
 #if defined(STAMPLC_ENV3)
-  // %IX2.0 ENV-III responde; %IW8 temperatura (0,1 C, con signo), %IW9 humedad (0,1 %),
-  // %IW10 presion absoluta (0,1 hPa)
-  setInputBit(2, 0, g_env_ok);
-  setInputWord(8, static_cast<IEC_UINT>(g_env_temp_dc));
-  setInputWord(9, g_env_hum_dp);
-  setInputWord(10, g_env_pres_dh);
+  // ENV-III responde (%IX2.0); temperatura (0,1 C, con signo) (%IW8), humedad (0,1 %) (%IW9),
+  // presion absoluta (0,1 hPa) (%IW10)
+  setInputBitRow(ROW_ENV_OK, g_env_ok);
+  setInputWordRow(ROW_ENV_TEMP, static_cast<IEC_UINT>(g_env_temp_dc));
+  setInputWordRow(ROW_ENV_HUM, g_env_hum_dp);
+  setInputWordRow(ROW_ENV_PRES, g_env_pres_dh);
 #endif
   setInputWord(3, g_rtc_hhmm);
   setInputWord(4, g_rtc_wday);
