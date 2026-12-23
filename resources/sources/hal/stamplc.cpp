@@ -191,8 +191,33 @@ bool piClearBits(uint8_t reg, uint8_t mask) {
   return i2cWriteReg(STAMPLC_PI4IOE_ADDR, reg, static_cast<uint8_t>(val & ~mask));
 }
 
-bool plcOutput(int byte_idx, int bit_idx) {
-  return bool_output[byte_idx][bit_idx] != nullptr && *bool_output[byte_idx][bit_idx];
+// --- Acceso a las tablas de E/S ---
+// El editor dimensiona las tablas segun el proyecto (MAX_* en defines.h): una direccion sin
+// fila en el pin mapping puede no tener hueco, y una tabla puede medir 0. Usar siempre estas
+// funciones, nunca bool_input[][], int_input[], bool_output[][] ni int_output[] directamente.
+void setInputBit(unsigned byte_idx, unsigned bit_idx, bool value) {
+  if (byte_idx >= MAX_DIGITAL_INPUT / 8 || bit_idx >= 8) return;
+  IEC_BOOL *slot = bool_input[byte_idx][bit_idx];
+  if (slot != nullptr) *slot = value ? 1 : 0;
+}
+
+void setInputWord(unsigned idx, IEC_UINT value) {
+  if (idx >= MAX_ANALOG_INPUT) return;
+  IEC_UINT *slot = int_input[idx];
+  if (slot != nullptr) *slot = value;
+}
+
+// Hueco de %QW, o nullptr si no existe
+IEC_UINT *outputWord(unsigned idx) {
+  if (idx >= MAX_ANALOG_OUTPUT) return nullptr;
+  return int_output[idx];
+}
+
+// Salida %QX; false si no existe
+bool plcOutput(unsigned byte_idx, unsigned bit_idx) {
+  if (byte_idx >= MAX_DIGITAL_OUTPUT / 8 || bit_idx >= 8) return false;
+  const IEC_BOOL *slot = bool_output[byte_idx][bit_idx];
+  return slot != nullptr && *slot;
 }
 
 void updateRelays() {
@@ -387,8 +412,10 @@ bool rtcWrite(int32_t year, uint32_t month, uint32_t day, uint8_t wday0,
 // %QW0 (alta) + %QW1 (baja) = segundos desde 2000-01-01 00:00:00 en hora local.
 // Al recibir un valor distinto de 0 se graba el RTC y los dos registros vuelven a 0.
 void applyRtcSet() {
-  if (int_output[0] == nullptr || int_output[1] == nullptr) return;
-  const uint32_t value = (static_cast<uint32_t>(*int_output[0]) << 16) | *int_output[1];
+  IEC_UINT *const high = outputWord(0);
+  IEC_UINT *const low = outputWord(1);
+  if (high == nullptr || low == nullptr) return;
+  const uint32_t value = (static_cast<uint32_t>(*high) << 16) | *low;
   if (value == 0) return;
 
   const uint32_t days = value / 86400UL;
@@ -400,8 +427,8 @@ void applyRtcSet() {
 
   rtcWrite(year, month, day, wday0, rem / 3600, (rem % 3600) / 60, rem % 60);
 
-  *int_output[0] = 0;
-  *int_output[1] = 0;
+  *high = 0;
+  *low = 0;
   g_sensors_read_once = false;  // releer el RTC en el siguiente ciclo
 }
 
@@ -1477,12 +1504,8 @@ void updateInputBuffers() {
       // IN5..IN8 = P1_4..P1_7 -> %IX0.4..%IX0.7
       g_in_bits = static_cast<uint8_t>(((raw_p0 >> 4) & 0x0F) | (raw_p1 & 0xF0));
       for (int i = 0; i < 4; ++i) {
-        if (bool_input[0][i] != nullptr) {
-          *bool_input[0][i] = ((raw_p0 >> (4 + i)) & 0x01) ? 1 : 0;
-        }
-        if (bool_input[0][4 + i] != nullptr) {
-          *bool_input[0][4 + i] = ((raw_p1 >> (4 + i)) & 0x01) ? 1 : 0;
-        }
+        setInputBit(0, i, (raw_p0 >> (4 + i)) & 0x01);
+        setInputBit(0, 4 + i, (raw_p1 >> (4 + i)) & 0x01);
       }
     }
   }
@@ -1497,42 +1520,41 @@ void updateInputBuffers() {
       // A = P2 -> %IX1.0, B = P1 -> %IX1.1, C = P0 -> %IX1.2
       const uint8_t bits[3] = {2, 1, 0};
       for (int i = 0; i < 3; ++i) {
-        if (bool_input[1][i] != nullptr) {
-          *bool_input[1][i] = ((raw >> bits[i]) & 0x01) ? 0 : 1;
-        }
+        setInputBit(1, i, ((raw >> bits[i]) & 0x01) == 0);
       }
     }
   }
 
   // --- Sensores (cada 500 ms): %IW0 temp (0,1 C), %IW1 VIN (mV), %IW2 corriente de salida del conector IO (mA) ---
   readSensors();
-  if (int_input[0] != nullptr) *int_input[0] = static_cast<IEC_UINT>(g_temp_dc);
-  if (int_input[1] != nullptr) *int_input[1] = g_vin_mv;
-  if (int_input[2] != nullptr) *int_input[2] = static_cast<IEC_UINT>(g_cur_ma);
+  setInputWord(0, static_cast<IEC_UINT>(g_temp_dc));
+  setInputWord(1, g_vin_mv);
+  setInputWord(2, static_cast<IEC_UINT>(g_cur_ma));
   // --- RTC: %IX1.3 hora valida, %IW3 HHMM, %IW4 dia de la semana (1 = lunes ... 7 = domingo) ---
-  if (bool_input[1][3] != nullptr) *bool_input[1][3] = g_rtc_ok ? 1 : 0;
+  setInputBit(1, 3, g_rtc_ok);
   // %IX1.4: bateria de respaldo del RTC baja
-  if (bool_input[1][4] != nullptr) *bool_input[1][4] = g_rtc_bat_low ? 1 : 0;
+  setInputBit(1, 4, g_rtc_bat_low);
   // %IX1.5: hora sincronizada por NTP en las ultimas 3 h
-  if (bool_input[1][5] != nullptr) *bool_input[1][5] = g_ntp_synced ? 1 : 0;
+  setInputBit(1, 5, g_ntp_synced);
   // --- Sonda DS18B20: %IX1.6 responde, %IW6 temperatura (0,1 C, entero con signo) ---
-  if (bool_input[1][6] != nullptr) *bool_input[1][6] = g_ds_ok ? 1 : 0;
-  if (int_input[6] != nullptr) *int_input[6] = static_cast<IEC_UINT>(g_ds_temp_dc);
+  setInputBit(1, 6, g_ds_ok);
+  setInputWord(6, static_cast<IEC_UINT>(g_ds_temp_dc));
 #if defined(STAMPLC_TOF)
   // %IX1.7 ToF presente y con medida valida; %IW7 distancia en mm (-1 sin medida)
-  if (bool_input[1][7] != nullptr) *bool_input[1][7] = g_tof_ok ? 1 : 0;
-  if (int_input[7] != nullptr) *int_input[7] = static_cast<IEC_UINT>(g_tof_mm);
+  setInputBit(1, 7, g_tof_ok);
+  setInputWord(7, static_cast<IEC_UINT>(g_tof_mm));
 #endif
-  if (int_input[3] != nullptr) *int_input[3] = g_rtc_hhmm;
-  if (int_input[4] != nullptr) *int_input[4] = g_rtc_wday;
+  setInputWord(3, g_rtc_hhmm);
+  setInputWord(4, g_rtc_wday);
   // --- Wi-Fi: %IW5 senal en dBm, entero con signo (0 = sin conexion) ---
-  if (int_input[5] != nullptr) *int_input[5] = static_cast<IEC_UINT>(g_wifi_rssi);
+  setInputWord(5, static_cast<IEC_UINT>(g_wifi_rssi));
 }
 
 void updateOutputBuffers() {
   updateRelays();
   updateLed();
-  g_disp_sel = (int_output[2] != nullptr && *int_output[2] <= 255) ? static_cast<uint8_t>(*int_output[2]) : 0;
+  const IEC_UINT *const page = outputWord(2);
+  g_disp_sel = (page != nullptr && *page <= 255) ? static_cast<uint8_t>(*page) : 0;
   applyRtcSet();
 #if defined(STAMPLC_W5500)
   displayPushFrame();

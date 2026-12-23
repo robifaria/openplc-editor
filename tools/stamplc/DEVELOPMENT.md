@@ -66,8 +66,11 @@ Firmware size with everything: about 1.11 MB of 3.3 MB (`default_8MB`, two OTA s
   `Serial1` (RX G39, TX G0, DE G46). Shared reset G3 (expanders + display), pulsed by the HAL.
 - **Buffers:** in `hardwareInit` the `int_input[]` / `bool_input[][]` pointers exist only for
   located variables the program declares; `mapEmptyBuffers` fills the rest (pin-mapping rows,
-  for Modbus) afterwards. Never decide anything from them in `hardwareInit`, and always check
-  for `nullptr` in the update functions.
+  for Modbus) afterwards. Never decide anything from them in `hardwareInit`.
+  The tables are **sized from the project** (`MAX_*` in the generated `defines.h`; the 32/56
+  in `openplc.h` are only defaults) and can have size 0, so an address without a row may be
+  outside the table. Never index them directly: use `setInputBit`, `setInputWord`,
+  `outputWord` and `plcOutput`, which check the size and `nullptr`.
 - **Pin mapping:** `NUM_ANALOG_INPUT` etc. are **row counts**, and the editor assigns addresses
   **in row order**: a higher address needs all the rows before it. Pin numbers are only labels.
 - **RUN/STOP:** owned by the runtime (FC 0x46 status, FC 0x4B set). In STOP every output,
