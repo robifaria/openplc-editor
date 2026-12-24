@@ -27,7 +27,7 @@ This fork of [OpenPLC Editor](https://github.com/Autonomy-Logic/openplc-editor) 
 | Modbus RTU server over RS485 (PWR-485), together with Modbus TCP | ✅ tested |
 | Modbus TCP over Ethernet with a W5500 module on the StamPLC-Bus | ✅ tested |
 | Automatic choice at start-up: Ethernet if the W5500 has a cable, otherwise Wi-Fi | ✅ tested |
-| DS18B20 temperature probe (1-Wire) on PORT.C, powered from G4 or from an external 3.3 V supply | ✅ tested |
+| DS18B20 temperature probe (1-Wire) on PORT.C, powered at 3.3 V by a regulator (no GPIO drives it by default) | ✅ tested |
 | RUN / STOP from the editor (Start/Stop PLC) or over Modbus, shown on the display | ✅ tested |
 | Secure program upload over Wi-Fi (OTA), only in STOP | ✅ tested |
 | Unit ToF distance sensor (VL53L0X) on PORT.A, detected automatically, hot-pluggable | ✅ tested |
@@ -188,8 +188,8 @@ add a short `TON` (30–50 ms) in the program as debounce.
 
    **Recommended: keep all the rows**, even for sensors that are not connected: their "OK"
    input reads 0 and nothing else happens, and the addresses never move. The only reason to
-   remove rows is to free G4/G5 for something else: without the DS18B20 rows (26 and 36) the
-   probe code is left out and those pins are not touched (see
+   remove rows is to free G5 for something else: without the DS18B20 rows (26 and 36) the
+   probe code is left out and that pin is not touched (see
    [DS18B20 temperature probe](#ds18b20-temperature-probe)).
 
    To see where each signal is in a project, run (it only reads the project):
@@ -378,45 +378,52 @@ be used for a DHCP reservation. A `"mac_address": "02:12:34:56:78:9A"` entry in 
 
 A DS18B20 1-Wire probe can be connected to **PORT.C** (the blue Grove connector):
 
-| Probe | PORT.C wire | GPIO |
-|---|---|---|
-| VDD / VCC | **white** | G4 (the HAL drives it high: 3.3 V) |
-| DQ / data | yellow | G5 |
-| GND | black | GND |
-| — | red (5 V) | **not connected**: cut and insulate it |
+```
+PORT.C red (5 V)     ──► regulator IN
+PORT.C black (GND)   ──► regulator GND ──► probe GND
+regulator OUT 3.3 V  ──► probe VDD (and the pull-up)
+PORT.C yellow (G5)   ──► probe DQ / data
+PORT.C white (G4)        not connected
+```
 
-The Grove connectors only carry 5 V, and the usual probe boards have a pull-up resistor
-from data to VCC: powered at 5 V, they would put 5 V on an ESP32 pin. Powering the probe
-from G4 keeps everything at 3.3 V (a DS18B20 draws at most 1.5 mA). Use a board with a
-pull-up (4.7 kΩ is standard; 10 kΩ works for short wires), or add one between DQ and VDD.
+The probe must be powered at **3.3 V**, never straight from the 5 V wire: the usual probe
+boards have a pull-up resistor from data to VDD, and at 5 V it would put 5 V on an ESP32
+pin. A small 5 V to 3.3 V linear regulator module does it (an AMS1117-3.3 module with a
+4.5–7 V input, for example); measure its output before connecting the probe (3.3 V, never
+above 3.6 V). The firmware does not drive any pin to power the probe. Use a board with a
+pull-up (4.7 kΩ is standard), or add one between DQ and VDD.
+
+**Long cables.** A DS18B20 draws at most 1.5 mA, so the voltage drop along the cable is
+negligible; what limits the length is the data signal. Use twisted-pair cable (shielded,
+with the shield grounded at the StamPLC end only), wire several probes in a line rather
+than a star, and put the pull-up at the StamPLC end; with long cables a lower value
+(down to 2.2 kΩ) helps.
 
 The probe is enabled when the pin mapping has the row with pin 26 or the one with pin 36, see
-[Getting started](#getting-started). Otherwise its code is left out of the firmware and G4 and
-G5 are not touched, so PORT.C stays free for other uses. Only one probe is read (the first one found on the bus). It is read every
+[Getting started](#getting-started). Otherwise its code is left out of the firmware and G5
+is not touched, so PORT.C stays free for other uses. Only one probe is read (the first one found on the bus). It is read every
 second without stopping the PLC scan; if it stops answering, `%IX1.6` goes to 0 and the
 HAL looks for it again every 5 s. The `OneWire` and `DallasTemperature` libraries are
 installed by the editor.
 
-**Other pins and external power.** Two entries in the board's `define` list in `hals.json`
-change the pins (restart the editor afterwards):
+**Other pins.** Two entries in the board's `define` list in `hals.json` change the pins
+(restart the editor afterwards):
 
 | Define | Default | Meaning |
 |---|---|---|
 | `STAMPLC_1WIRE_PIN` | `5` (G5) | GPIO of the data wire (DQ) |
-| `STAMPLC_1WIRE_PWR_PIN` | `4` (G4) | GPIO driven high to power the probe; `-1` = the probe has its own supply and no pin is driven |
+| `STAMPLC_1WIRE_PWR_PIN` | `-1` (none) | GPIO driven high (3.3 V) to power the probe from the StamPLC, for a probe near the board without a regulator |
 
-For example, for a probe with its own supply:
+For example, to power the probe from G4 (white wire to VDD, red wire cut and insulated):
 
 ```json
-"STAMPLC_1WIRE_PWR_PIN -1"
+"STAMPLC_1WIRE_PWR_PIN 4"
 ```
 
-With `-1`, G4 is left free. Wire the probe's VDD to a **3.3 V** supply (not 5 V: the
-pull-up would put 5 V on the data pin), join the supply's ground to the StamPLC's GND (the
-black wire of PORT.C or a GND pin of the StamPLC-Bus, not the RJ45 shield), keep DQ on
-the data pin and leave the white wire unconnected. Tested: the default pins, and `-1` with
-an external 3.3 V supply. Other GPIOs for the data wire are not tested yet; use one that
-is free and not a strapping pin.
+Never set it with a regulator or another supply on VDD: the pin and the supply would
+fight. Tested: the default (no pin driven) with an external 3.3 V supply, and `4` (G4).
+Other GPIOs for the data wire are not tested yet; use one that is free and not a
+strapping pin.
 
 ## Unit ToF distance sensor
 

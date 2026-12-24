@@ -107,15 +107,15 @@ volatile int8_t g_ota_pct = -1;      // -1 sin subida; 0..100 durante la subida
 #define STAMPLC_NTP_SERVER2 "time.google.com"
 #endif
 
-// Sonda DS18B20 en el PORT.C: datos G5, alimentacion G4 (3,3 V).
-// STAMPLC_1WIRE_PWR_PIN -1: la sonda tiene su propia alimentacion de 3,3 V y no se
-// activa ningun pin (masa comun con la StamPLC).
+// Sonda DS18B20 en el PORT.C: datos G5. Por defecto ningun pin la alimenta: se alimenta
+// con un regulador de 3,3 V desde el 5 V del PORT.C (masa comun). Con
+// STAMPLC_1WIRE_PWR_PIN 4 (lista define de hals.json) G4 se pone a 3,3 V para alimentarla.
 #ifndef STAMPLC_1WIRE_PIN
 #define STAMPLC_1WIRE_PIN 5
 #endif
 
 #ifndef STAMPLC_1WIRE_PWR_PIN
-#define STAMPLC_1WIRE_PWR_PIN 4
+#define STAMPLC_1WIRE_PWR_PIN -1
 #endif
 
 // --- Filas de los sensores opcionales ---
@@ -647,8 +647,8 @@ void ntpUpdate(uint32_t now) {
 }
 
 // --- Sonda DS18B20 (1-Wire) en el PORT.C: temperatura (0,1 C) y sonda OK ---
-// Solo si el pin mapping tiene la fila 26 o la 36; si no, G4/G5 no se tocan. G4 alimenta la sonda
-// a 3,3 V para que su pull-up no lleve 5 V al ESP32. Sin bloquear: se pide la conversion
+// Solo si el pin mapping tiene la fila 26 o la 36; si no, G5 no se toca. G4 solo se activa
+// si STAMPLC_1WIRE_PWR_PIN lo pide. Sin bloquear: se pide la conversion
 // y se lee en la siguiente vuelta (12 bits = 750 ms).
 constexpr uint32_t DS_PERIOD_MS = 1000;
 constexpr uint32_t DS_RETRY_MS  = 5000;  // sin sonda: volver a buscarla

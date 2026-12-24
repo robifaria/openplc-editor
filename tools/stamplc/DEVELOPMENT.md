@@ -133,8 +133,8 @@ by the analog outputs), hence 38, 39 and 43. Next free: `%IX2.1`, `%IW11`, `%QW3
 
 `STAMPLC_TZ` (POSIX time zone), `MBTCP_WIFI_ETH_AUTO` (Ethernet if the W5500 has a cable),
 `STAMPLC_NTP_SERVER1` / `STAMPLC_NTP_SERVER2` (after the gateway; default `pool.ntp.org`,
-`time.google.com`), `STAMPLC_1WIRE_PIN` (5) / `STAMPLC_1WIRE_PWR_PIN` (4; `-1` = the
-probe has its own 3.3 V supply, no pin is driven),
+`time.google.com`), `STAMPLC_1WIRE_PIN` (5) / `STAMPLC_1WIRE_PWR_PIN` (`-1` = no pin
+powers the probe; `4` = G4 driven high to power it),
 `STAMPLC_NO_DISPLAY`, `STAMPLC_NO_OTA`, `STAMPLC_NO_TOF`, `STAMPLC_NO_ENV3`.
 
 ## Pending
@@ -144,7 +144,14 @@ probe has its own 3.3 V supply, no pin is driven),
 
 ## Last state
 
-Last module: DS18B20 with its own supply. `STAMPLC_1WIRE_PWR_PIN -1` skips driving the
+Last module: the DS18B20 is no longer powered from a GPIO by default
+(`STAMPLC_1WIRE_PWR_PIN` defaults to `-1`). It is powered at 3.3 V through a regulator
+from the PORT.C 5 V wire, so a forgotten setting can only leave the probe unread, never
+put a GPIO against a supply. G4 powering stays available with `STAMPLC_1WIRE_PWR_PIN 4`.
+Tested on the board: default with the probe on G4 (no reading, G4 not driven), default
+with an external 3.3 V supply (reads), and `4` with the probe on G4 (reads).
+
+Before that: DS18B20 with its own supply. `STAMPLC_1WIRE_PWR_PIN -1` skips driving the
 power pin (`#if` in `ds18b20Init()`). Tested on the board: with `-1` and the probe still
 on G4 it stops answering (`%IX1.6` = 0, so G4 is not driven); with VDD on an external
 3.3 V supply and common ground it reads again (`%IX1.6` = 1, `%IW6` = 198). The pins are
