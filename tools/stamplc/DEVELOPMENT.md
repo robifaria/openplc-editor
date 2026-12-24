@@ -88,8 +88,11 @@ Firmware size with everything: about 1.11 MB of 3.3 MB (`default_8MB`, two OTA s
 - **OTA:** own protocol on TCP 3232, only in STOP and on Wi-Fi; the protocol is described in
   the HAL. Crypto (SHA-256, HMAC, PBKDF2) is implemented in the HAL because the mbedTLS API
   changes between core versions; keep it byte-compatible with `upload_ota.py`.
-- **Web RUN/STOP:** `GET /reto` returns the OTA salt and a 16-byte nonce (one use, 30 s);
-  `GET /mando?c=run|stop&n=NONCE&t=HMAC(K, "WEB" | nonce | command)` with the OTA key K.
+- **Web RUN/STOP and clock:** `GET /reto` returns the OTA salt and a 16-byte nonce (one use,
+  30 s); `GET /mando?c=run|stop|hora[&v=VALUE]&n=NONCE&t=HMAC(K, "WEB" | nonce | command)`
+  with the OTA key K, where command is `c`, or `c:v` with a value (`hora:` + seconds since
+  2000-01-01 local time). The RTC is written by the PLC task (`applyWebRtcSet()` in
+  `updateOutputBuffers()`), which owns the I2C bus.
   Shares the OTA failure counter and lockout. The page's JavaScript SHA-256/HMAC/PBKDF2 must
   give the same results as the HAL's (checked against Python's `hashlib`).
 
@@ -143,14 +146,18 @@ powers the probe; `4` = G4 driven high to power it),
 
 ## Pending
 
-- Web page, next steps: RTC time, network setup, firmware upload (same crypto
+- Web page, next steps: network setup, firmware upload (same crypto
   as the script; the browser blocks its own crypto on plain HTTP, so it must be in the page).
 - OTA over Ethernet (W5500), with its own password for Ethernet-only projects.
 - Modbus master over RS485, CAN, microSD.
 
 ## Last state
 
-Last module: RUN/STOP from the status page with the Wi-Fi password (challenge-response, same
+Last module: *Poner en hora* button on the status page (RTC from the browser's local time,
+signed with the Wi-Fi password). Tested on the board: the RTC set to 2026-01-01 00:00 over
+Modbus came back to the real time with the button.
+
+Before that: RUN/STOP from the status page with the Wi-Fi password (challenge-response, same
 key and lockout as the OTA). Tested on the board: STOP (with confirmation) and RUN from the
 browser, and wrong passwords rejected until the lockout.
 

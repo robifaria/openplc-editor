@@ -64,7 +64,7 @@ extern "C" {
 #include <esp_random.h>
 #include <esp_mac.h>
 #endif
-// Pagina web de estado en http://IP/, por Wi-Fi; con OTA, tambien RUN/STOP con contrasena.
+// Pagina web de estado en http://IP/, por Wi-Fi; con OTA, tambien RUN/STOP y hora con contrasena.
 // STAMPLC_NO_WEB la quita.
 #if defined(MBTCP_WIFI) && !defined(STAMPLC_NO_WEB)
 #define STAMPLC_WEB
@@ -1729,8 +1729,9 @@ void otaStartTask() {
 
 // --- Pagina web de estado ---
 // http://IP/ muestra el estado de la placa y se refresca sola con /estado.json. Con OTA
-// activo (hay contrasena de Wi-Fi), tambien RUN/STOP con contrasena: /reto da un nonce y
-// /mando?c=run|stop&n=NONCE&t=HMAC(K, "WEB" | nonce | orden), con la misma clave K que el OTA.
+// activo (hay contrasena de Wi-Fi), tambien RUN/STOP y poner en hora con contrasena: /reto da
+// un nonce y /mando?c=run|stop|hora[&v=VALOR]&n=NONCE&t=HMAC(K, "WEB" | nonce | orden), con
+// orden = c, o c:v si hay valor, y la misma clave K que el OTA.
 // La contrasena no viaja y cada nonce vale una vez y 30 s. Servidor HTTP minimo propio en el
 // nucleo 0 (como el OTA), solo por Wi-Fi (no sobre el W5500). STAMPLC_NO_WEB la quita.
 #if defined(STAMPLC_WEB)
@@ -1762,6 +1763,7 @@ td:last-child{text-align:right}
 .off{color:#777}
 #err{color:#ef6c00;display:none;padding:0 14px}
 input{flex:1;min-width:150px;padding:8px;border-radius:6px;border:1px solid #555;background:#111;color:#eee;font-size:15px}
+.HORA{background:#1565c0}
 .b{padding:8px 16px;border:0;border-radius:6px;color:#fff;font-weight:700;font-size:15px;cursor:pointer}
 #msg{margin:8px 0 0;min-height:1em}
 </style></head><body>
@@ -1787,6 +1789,7 @@ input{flex:1;min-width:150px;padding:8px;border-radius:6px;border:1px solid #555
 <section><h2>Control</h2><div class="row">
 <input id="pw" type="password" placeholder="Contrase&ntilde;a del Wi-Fi" autocomplete="current-password">
 <button class="b RUN" onclick="cmd('run')">RUN</button><button class="b STOP" onclick="cmd('stop')">STOP</button>
+<button class="b HORA" onclick="cmd('hora')">Poner en hora</button>
 </div><p id="msg" class="off"></p></section>
 </main>
 <script>
@@ -1837,9 +1840,11 @@ async function cmd(c){
    if(!pw){m.textContent="Escribe la contrase\u00f1a";return}
    m.textContent="Calculando clave...";await new Promise(x=>setTimeout(x,30));
    KEY=pbkdf2(enc(pw),uh(r.sal),10000);KS=pw+r.sal}
-  const t=hmac(KEY,cat(enc("WEB"),uh(r.n),enc(c)));
-  const a=await(await fetch("/mando?c="+c+"&n="+r.n+"&t="+hx(t),{cache:"no-store"})).json();
-  if(a.ok){m.textContent=c==="run"?"PLC en RUN":"PLC en STOP"}else{m.textContent=ERR[a.e]||"Error";if(a.e==="clave")KEY=null}
+  let v="",o=c;
+  if(c==="hora"){const d=new Date();v=String(Math.floor((Date.UTC(d.getFullYear(),d.getMonth(),d.getDate(),d.getHours(),d.getMinutes(),d.getSeconds())-946684800000)/1000));o=c+":"+v}
+  const t=hmac(KEY,cat(enc("WEB"),uh(r.n),enc(o)));
+  const a=await(await fetch("/mando?c="+c+(v?"&v="+v:"")+"&n="+r.n+"&t="+hx(t),{cache:"no-store"})).json();
+  if(a.ok){m.textContent=c==="run"?"PLC en RUN":c==="stop"?"PLC en STOP":"Hora puesta: "+new Date().toLocaleTimeString("es-ES",{hour:"2-digit",minute:"2-digit"})}else{m.textContent=ERR[a.e]||"Error";if(a.e==="clave")KEY=null}
   tick();
  }catch(e){m.textContent="Sin respuesta de la placa"}
 }
@@ -1938,8 +1943,25 @@ bool webReadRequest(WiFiClient &c, char *path, size_t path_n, char *query, size_
 }
 
 #if defined(STAMPLC_OTA)
-// --- RUN/STOP con contrasena ---
+// --- RUN/STOP y poner en hora, con contrasena ---
 constexpr uint32_t WEB_NONCE_MS = 30000;  // un reto vale 30 s y una sola vez
+// Hora pedida desde la web: segundos desde 2000-01-01 00:00:00 en hora local; 0 = nada. La
+// graba en el RTC la tarea del PLC (applyWebRtcSet), duena del I2C.
+volatile uint32_t g_web_rtc_set = 0;
+
+void applyWebRtcSet() {
+  const uint32_t value = g_web_rtc_set;
+  if (value == 0) return;
+  g_web_rtc_set = 0;
+  const uint32_t days = value / 86400UL;
+  const uint32_t rem  = value % 86400UL;
+  int32_t year = 0;
+  uint32_t month = 0, day = 0;
+  civilFromDays(static_cast<int32_t>(days) + 10957, year, month, day);  // 10957 dias de 1970 a 2000
+  const uint8_t wday0 = static_cast<uint8_t>((6 + days) % 7);           // 2000-01-01 fue sabado
+  rtcWrite(year, month, day, wday0, rem / 3600, (rem % 3600) / 60, rem % 60);
+  g_sensors_read_once = false;  // releer el RTC en el siguiente ciclo
+}
 static uint8_t g_web_nonce[16];
 static uint32_t g_web_nonce_ms = 0;
 static bool g_web_nonce_ok = false;
@@ -2017,7 +2039,7 @@ static void webSendError(WiFiClient &c, const char *e) {
 
 static void webCommand(WiFiClient &c, const char *query) {
   if (!webCtrlAvailable()) { webSendError(c, "nodisp"); return; }
-  char cmd[8], nhex[40], thex[72];
+  char cmd[8], val[12] = "", nhex[40], thex[72];
   uint8_t nonce[16], tag[32];
   if (!webQueryGet(query, "c", cmd, sizeof(cmd)) || !webQueryGet(query, "n", nhex, sizeof(nhex)) ||
       !webQueryGet(query, "t", thex, sizeof(thex)) || !webUnhex(nhex, nonce, sizeof(nonce)) ||
@@ -2025,10 +2047,27 @@ static void webCommand(WiFiClient &c, const char *query) {
     webSendError(c, "orden");
     return;
   }
-  uint8_t desired;
-  if (strcmp(cmd, "run") == 0) desired = PLC_STATE_RUNNING;
-  else if (strcmp(cmd, "stop") == 0) desired = PLC_STATE_STOPPED;
-  else { webSendError(c, "orden"); return; }
+  webQueryGet(query, "v", val, sizeof(val));
+  enum { CMD_RUN, CMD_STOP, CMD_TIME } what;
+  uint32_t value = 0;
+  if (strcmp(cmd, "run") == 0 && val[0] == '\0') what = CMD_RUN;
+  else if (strcmp(cmd, "stop") == 0 && val[0] == '\0') what = CMD_STOP;
+  else if (strcmp(cmd, "hora") == 0) {
+    // Segundos desde 2000 en hora local, solo cifras y dentro de 2000-2099
+    size_t n = strlen(val);
+    if (n == 0 || n > 10) { webSendError(c, "orden"); return; }
+    for (size_t i = 0; i < n; ++i) {
+      if (val[i] < '0' || val[i] > '9') { webSendError(c, "orden"); return; }
+    }
+    const unsigned long long v = strtoull(val, nullptr, 10);
+    if (v == 0 || v >= 3155760000ULL) { webSendError(c, "orden"); return; }  // 100 anos
+    value = static_cast<uint32_t>(v);
+    what = CMD_TIME;
+  } else { webSendError(c, "orden"); return; }
+  // Lo firmado: la orden, y su valor si lo tiene ("hora:789012345")
+  char signed_cmd[24];
+  if (val[0]) snprintf(signed_cmd, sizeof(signed_cmd), "%s:%s", cmd, val);
+  else snprintf(signed_cmd, sizeof(signed_cmd), "%s", cmd);
 
   if (g_ota_locked_until && (int32_t)(millis() - g_ota_locked_until) < 0) {
     webSendError(c, "bloqueado");
@@ -2049,7 +2088,8 @@ static void webCommand(WiFiClient &c, const char *query) {
   OtaHmacKey key;
   otaHmacKey(key, g_ota_key, sizeof(g_ota_key));
   uint8_t expect[32];
-  otaHmac(key, (const uint8_t *)"WEB", 3, nonce, sizeof(nonce), (const uint8_t *)cmd, strlen(cmd), expect);
+  otaHmac(key, (const uint8_t *)"WEB", 3, nonce, sizeof(nonce), (const uint8_t *)signed_cmd,
+          strlen(signed_cmd), expect);
   if (!otaEqual(expect, tag, sizeof(tag))) {
     if (++g_ota_fails >= OTA_MAX_FAILS) {  // los fallos cuentan junto con los del OTA
       g_ota_fails = 0;
@@ -2060,7 +2100,8 @@ static void webCommand(WiFiClient &c, const char *query) {
     return;
   }
   g_ota_fails = 0;
-  runtime_request_plc_state(desired);
+  if (what == CMD_TIME) g_web_rtc_set = value;
+  else runtime_request_plc_state(what == CMD_RUN ? PLC_STATE_RUNNING : PLC_STATE_STOPPED);
   webSendJsonText(c, "{\"ok\":1}");
 }
 #endif
@@ -2290,6 +2331,9 @@ void updateOutputBuffers() {
   const IEC_UINT *const page = outputWord(2);
   g_disp_sel = (page != nullptr && *page <= 255) ? static_cast<uint8_t>(*page) : 0;
   applyRtcSet();
+#if defined(STAMPLC_WEB) && defined(STAMPLC_OTA)
+  applyWebRtcSet();  // hora pedida desde la pagina web
+#endif
 #if defined(STAMPLC_W5500)
   displayPushFrame();
 #endif

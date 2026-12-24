@@ -30,7 +30,7 @@ This fork of [OpenPLC Editor](https://github.com/Autonomy-Logic/openplc-editor) 
 | DS18B20 temperature probe (1-Wire) on PORT.C, powered at 3.3 V by a regulator (no GPIO drives it by default) | ✅ tested |
 | RUN / STOP from the editor (Start/Stop PLC) or over Modbus, shown on the display | ✅ tested |
 | Secure program upload over Wi-Fi (OTA), only in STOP | ✅ tested |
-| Status page in the browser over Wi-Fi, with RUN/STOP protected by password | ✅ tested |
+| Status page in the browser over Wi-Fi, with RUN/STOP and clock setting protected by password | ✅ tested |
 | Unit ToF distance sensor (VL53L0X) on PORT.A, detected automatically, hot-pluggable | ✅ tested |
 | Display bottom line selectable from the program or Modbus (`%QW2`) | ✅ tested |
 | Unit ENV-III (temperature, humidity, pressure) on PORT.A, detected automatically, hot-pluggable, together with the Unit ToF | ✅ tested |
@@ -503,6 +503,12 @@ browser still shows "not secure" because the page is plain HTTP; browsers do not
 plain HTTP page use their own cryptography, so the page carries its own SHA-256, HMAC and
 PBKDF2.
 
+**Set the clock.** The *Poner en hora* button writes the phone's or computer's local time
+into the RTC, in RUN or in STOP, with the same password and challenge. The time is part of
+what is signed, so it cannot be changed on the way. It is meant for boards without NTP:
+when NTP works, it sets the RTC again at the next synchronisation (on connecting and every
+hour). The browser's time zone should match `STAMPLC_TZ`.
+
 The data comes from `http://IP/estado.json`, which other programs can read too:
 
 ```json
@@ -638,7 +644,9 @@ Other examples: `GMT0BST,M3.5.0/1,M10.5.0` (UK), `EST5EDT,M3.2.0,M11.1.0` (US Ea
 `<-03>3` (Argentina), `UTC0`. Restart the editor after changing it. The two named servers
 can be changed by adding `STAMPLC_NTP_SERVER1` and `STAMPLC_NTP_SERVER2` the same way.
 
-Without network or NTP, set the RTC over Modbus as below; the RTC keeps the time when the
+Without network or NTP, set the RTC from the status page (*Poner en hora*, see
+[Status page in the browser](#status-page-in-the-browser)) or over Modbus as below; the
+RTC keeps the time when the
 board is unplugged.
 
 **Over Modbus TCP**, for example when there is no Internet access:
@@ -724,7 +732,7 @@ the SPI bus (CS G10, kept high). The backlight is P7 of the PI4IOE5V6408 (active
 | File | Purpose |
 |---|---|
 | `src/backend/shared/firmware/hals.json` | Board entry `M5Stack StamPLC` (core `esp32:esp32`, FQBN options `CDCOnBoot=cdc`, `USBMode=hwcdc`, `FlashSize=8M`, `PartitionScheme=default_8MB`); UARTs `Serial` and `Serial1`, RS485 enable pin `Serial1: 46`; network interfaces `Wi-Fi` and `Ethernet`; time zone `STAMPLC_TZ`; automatic Ethernet `MBTCP_WIFI_ETH_AUTO` |
-| `resources/sources/hal/stamplc.cpp` | Hardware layer over I2C: AW9523B (inputs, relays), PI4IOE5V6408 (buttons, RGB LED), LM75B and INA226 (sensors), RX8130CE (RTC and backup charging, NTP sync over Wi-Fi or the W5500), DS18B20 on PORT.C, Unit ToF (VL53L0X) and Unit ENV-III (SHT30, QMP6988) on PORT.A detected automatically, ST7789V2 status display (M5GFX) with the RUN/STOP state and a selectable bottom line; secure OTA over Wi-Fi (own protocol: challenge-response, encrypted transfer, SHA-256 check; only in STOP); status page in the browser over Wi-Fi (HTTP port 80, `/` and `/estado.json`; RUN/STOP with the Wi-Fi password through `/reto` and `/mando`); RS485 pins of `Serial1`; W5500 on the StamPLC-Bus (chip select, link state; with Ethernet the display image is sent from the PLC task so it never meets the W5500 on the bus) |
+| `resources/sources/hal/stamplc.cpp` | Hardware layer over I2C: AW9523B (inputs, relays), PI4IOE5V6408 (buttons, RGB LED), LM75B and INA226 (sensors), RX8130CE (RTC and backup charging, NTP sync over Wi-Fi or the W5500), DS18B20 on PORT.C, Unit ToF (VL53L0X) and Unit ENV-III (SHT30, QMP6988) on PORT.A detected automatically, ST7789V2 status display (M5GFX) with the RUN/STOP state and a selectable bottom line; secure OTA over Wi-Fi (own protocol: challenge-response, encrypted transfer, SHA-256 check; only in STOP); status page in the browser over Wi-Fi (HTTP port 80, `/` and `/estado.json`; RUN/STOP and RTC setting with the Wi-Fi password through `/reto` and `/mando`); RS485 pins of `Serial1`; W5500 on the StamPLC-Bus (chip select, link state; with Ethernet the display image is sent from the PLC task so it never meets the W5500 on the bus) |
 | `src/backend/shared/packages/arduino-dependencies.ts` | Adds `M5GFX@0.3.1` and `VL53L0X@1.3.1` to the libraries the editor installs at startup |
 | `resources/sources/Baremetal/modbus_tcp.h` | Board option `MBTCP_WIFI_ETH_AUTO`: builds Wi-Fi and the WIZnet Ethernet library together (generic boards only) |
 | `resources/sources/Baremetal/modbus_tcp.cpp` | With `MBTCP_WIFI_ETH_AUTO`: at start-up use the SPI Ethernet module if it has a cable, otherwise Wi-Fi; the Modbus TCP server listens on the one chosen. Fix for any ESP32 board with an SPI Ethernet module: with no MAC in the project, use one derived from the chip's factory MAC instead of an invalid one (with which DHCP never answers) |
