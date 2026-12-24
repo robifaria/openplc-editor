@@ -110,6 +110,13 @@ static bool mbtcp_try_ethernet(uint8_t *mac, uint8_t *ip, uint8_t *dns, uint8_t 
 }
 #endif
 
+#if defined(OPLC_NET_ENABLED) && defined(MBTCP_WIFI)
+// A board that stores its own Wi-Fi network (the StamPLC, from its web page) starts it here:
+// returning true means Wi-Fi is already configured and started, and the compiled network
+// is not used. Boards that do not provide it keep the compiled network.
+extern "C" __attribute__((weak)) bool mbtcp_wifi_begin_override(void) { return false; }
+#endif
+
 #if defined(OPLC_NET_ENABLED)
 void mbconfig_ethernet_iface(uint8_t *mac, uint8_t *ip, uint8_t *dns, uint8_t *gateway, uint8_t *subnet)
 {
@@ -168,6 +175,8 @@ void mbconfig_ethernet_iface(uint8_t *mac, uint8_t *ip, uint8_t *dns, uint8_t *g
         #if defined(MBTCP_AUTO_ETH)
             if (mbtcp_try_ethernet(mac, ip, dns, gateway, subnet)) return;
         #endif
+        if (!mbtcp_wifi_begin_override())
+        {
         #if defined(BOARD_ESP8266) || defined(BOARD_ESP32)
             if (ip != NULL && gateway != NULL && subnet != NULL && dns != NULL)
             {
@@ -193,6 +202,7 @@ void mbconfig_ethernet_iface(uint8_t *mac, uint8_t *ip, uint8_t *dns, uint8_t *g
             }
         #endif
         WiFi.begin(MBTCP_SSID, MBTCP_PWD);
+        }
         #if defined(BOARD_ESP32) && MB_MASTER_TCP_ENABLED
             WiFi.setSleep(false);
         #endif

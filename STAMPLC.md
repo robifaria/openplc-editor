@@ -30,7 +30,7 @@ This fork of [OpenPLC Editor](https://github.com/Autonomy-Logic/openplc-editor) 
 | DS18B20 temperature probe (1-Wire) on PORT.C, powered at 3.3 V by a regulator (no GPIO drives it by default) | ✅ tested |
 | RUN / STOP from the editor (Start/Stop PLC) or over Modbus, shown on the display | ✅ tested |
 | Secure program upload over Wi-Fi (OTA), only in STOP | ✅ tested |
-| Status page in the browser over Wi-Fi, with RUN/STOP, clock setting and program upload protected by password | ✅ tested |
+| Status page in the browser over Wi-Fi, with RUN/STOP, clock setting, program upload and Wi-Fi network setup protected by password | ✅ tested |
 | Unit ToF distance sensor (VL53L0X) on PORT.A, detected automatically, hot-pluggable | ✅ tested |
 | Display bottom line selectable from the program or Modbus (`%QW2`) | ✅ tested |
 | Unit ENV-III (temperature, humidity, pressure) on PORT.A, detected automatically, hot-pluggable, together with the Unit ToF | ✅ tested |
@@ -518,6 +518,27 @@ checks the SHA-256 before accepting it. The page shows the progress and the disp
 `OTA nn%`; when it is done the board restarts with the new program, in RUN. If anything
 fails (wrong password, PLC in RUN, upload cut, damaged data), the old program stays.
 
+**Wi-Fi network.** The *Red Wi-Fi* box changes the network without recompiling: network
+name, Wi-Fi password (empty keeps the current one) and automatic IP (DHCP) or a fixed IP
+with gateway, mask and DNS. With the PLC in STOP, *Guardar red* stores it on the board
+(it survives program uploads; the new Wi-Fi password travels encrypted) and restarts.
+The board's password (the one in *Control*) stays the project's Wi-Fi password. Safety
+nets:
+
+- **Confirm by using it.** After the restart the new network is on trial: it stays only if
+  a request reaches the page through it within 3 minutes (open the page at the new
+  address; the display shows it). Otherwise, or if the power is cut meanwhile, the board
+  restarts with the previous network. A fixed IP from another network, which joins the
+  Wi-Fi but cannot be reached, is undone this way too.
+- **The project wins when it changes.** A program whose project network differs from the
+  one it had when the network was stored drops the stored network.
+- **Rescue.** Holding **A and C** for about 2 seconds while powering the board up erases
+  the stored network and goes back to the project's (an upload by USB does not erase it).
+- *Volver a la red del proyecto* does the same from the page.
+
+*Origen* shows which network is in use: the project's, the one stored from the page, or one
+on trial.
+
 The data comes from `http://IP/estado.json`, which other programs can read too:
 
 ```json
@@ -743,10 +764,10 @@ the SPI bus (CS G10, kept high). The backlight is P7 of the PI4IOE5V6408 (active
 | File | Purpose |
 |---|---|
 | `src/backend/shared/firmware/hals.json` | Board entry `M5Stack StamPLC` (core `esp32:esp32`, FQBN options `CDCOnBoot=cdc`, `USBMode=hwcdc`, `FlashSize=8M`, `PartitionScheme=default_8MB`); UARTs `Serial` and `Serial1`, RS485 enable pin `Serial1: 46`; network interfaces `Wi-Fi` and `Ethernet`; time zone `STAMPLC_TZ`; automatic Ethernet `MBTCP_WIFI_ETH_AUTO` |
-| `resources/sources/hal/stamplc.cpp` | Hardware layer over I2C: AW9523B (inputs, relays), PI4IOE5V6408 (buttons, RGB LED), LM75B and INA226 (sensors), RX8130CE (RTC and backup charging, NTP sync over Wi-Fi or the W5500), DS18B20 on PORT.C, Unit ToF (VL53L0X) and Unit ENV-III (SHT30, QMP6988) on PORT.A detected automatically, ST7789V2 status display (M5GFX) with the RUN/STOP state and a selectable bottom line; secure OTA over Wi-Fi (own protocol: challenge-response, encrypted transfer, SHA-256 check; only in STOP); status page in the browser over Wi-Fi (HTTP port 80, `/` and `/estado.json`; RUN/STOP, RTC setting and program upload with the Wi-Fi password through `/reto`, `/mando`, `/fwinicio` and `POST /firmware`); RS485 pins of `Serial1`; W5500 on the StamPLC-Bus (chip select, link state; with Ethernet the display image is sent from the PLC task so it never meets the W5500 on the bus) |
+| `resources/sources/hal/stamplc.cpp` | Hardware layer over I2C: AW9523B (inputs, relays), PI4IOE5V6408 (buttons, RGB LED), LM75B and INA226 (sensors), RX8130CE (RTC and backup charging, NTP sync over Wi-Fi or the W5500), DS18B20 on PORT.C, Unit ToF (VL53L0X) and Unit ENV-III (SHT30, QMP6988) on PORT.A detected automatically, ST7789V2 status display (M5GFX) with the RUN/STOP state and a selectable bottom line; secure OTA over Wi-Fi (own protocol: challenge-response, encrypted transfer, SHA-256 check; only in STOP); status page in the browser over Wi-Fi (HTTP port 80, `/` and `/estado.json`; RUN/STOP, RTC setting, program upload and Wi-Fi network setup with the Wi-Fi password through `/reto`, `/mando`, `/fwinicio`, `POST /firmware` and `/red`; network stored in NVS, A + C rescue at power-up); RS485 pins of `Serial1`; W5500 on the StamPLC-Bus (chip select, link state; with Ethernet the display image is sent from the PLC task so it never meets the W5500 on the bus) |
 | `src/backend/shared/packages/arduino-dependencies.ts` | Adds `M5GFX@0.3.1` and `VL53L0X@1.3.1` to the libraries the editor installs at startup |
 | `resources/sources/Baremetal/modbus_tcp.h` | Board option `MBTCP_WIFI_ETH_AUTO`: builds Wi-Fi and the WIZnet Ethernet library together (generic boards only) |
-| `resources/sources/Baremetal/modbus_tcp.cpp` | With `MBTCP_WIFI_ETH_AUTO`: at start-up use the SPI Ethernet module if it has a cable, otherwise Wi-Fi; the Modbus TCP server listens on the one chosen. Fix for any ESP32 board with an SPI Ethernet module: with no MAC in the project, use one derived from the chip's factory MAC instead of an invalid one (with which DHCP never answers) |
+| `resources/sources/Baremetal/modbus_tcp.cpp` | With `MBTCP_WIFI_ETH_AUTO`: at start-up use the SPI Ethernet module if it has a cable, otherwise Wi-Fi; the Modbus TCP server listens on the one chosen. Fix for any ESP32 board with an SPI Ethernet module: with no MAC in the project, use one derived from the chip's factory MAC instead of an invalid one (with which DHCP never answers). Weak hook `mbtcp_wifi_begin_override()`: a board can start Wi-Fi with a network it stores itself (the StamPLC's web page); other boards keep the compiled network |
 | `tools/stamplc/set_network.py` | Sets the project's network (Wi-Fi or Ethernet, DHCP or fixed address) in `devices/configuration.json` |
 | `tools/stamplc/upload_ota.py` | Uploads the compiled program over Wi-Fi (OTA): stops the PLC over Modbus TCP, sends the firmware encrypted and authenticated, waits for the restart |
 | `tools/stamplc/set_rtc_time.py` | Sets the RTC from a computer over Modbus TCP |

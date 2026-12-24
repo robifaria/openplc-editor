@@ -98,6 +98,17 @@ Firmware size with everything: about 1.11 MB of 3.3 MB (`default_8MB`, two OTA s
   `POST /firmware` (within 30 s) carries exactly SIZE bytes encrypted like the OTA (stream
   `HMAC(Ke, n BE32)`, `Ke = HMAC(K, "WENC" | nonce)`); SHA-256 checked before
   `Update.end`, then restart. The page encrypts in JavaScript (about 1 s for 1.1 MB on a PC).
+- **Web network setup:** `GET /red?sh=SSIDHEX&pe=PWDENC&d=0|1&ip=&gw=&mk=&dn=&n=&t=`, signed
+  text `red:sh:pe:d:ip:gw:mk:dn`; the password is XORed with `HMAC(Kn, i BE32)`,
+  `Kn = HMAC(K, "WNET" | nonce)`, empty = keep the current one. Stored in NVS namespace
+  `stamplc_net` as `new` (to try) and `cfg` (confirmed), with a hash of the project network.
+  `modbus_tcp.cpp` calls the weak `mbtcp_wifi_begin_override()`; the HAL's version
+  (`netCfgBegin()`) takes `new` (erasing it first, so a restart or power cut goes back) or
+  `cfg`, drops both when the project hash changes. Any HTTP request confirms `new`
+  (`netCfgConfirm()`); none in 3 min restarts (`netCfgWatch()`). Rescue: A + C held 2 s in
+  `hardwareInit()` (reading the buttons right after enabling their pull-ups read them as
+  pressed and erased the network on every boot: wait 50 ms and require 20 readings).
+  `/mando?c=redproy` erases it from the page. Saving and erasing need STOP.
   Shares the OTA failure counter and lockout. The page's JavaScript SHA-256/HMAC/PBKDF2 must
   give the same results as the HAL's (checked against Python's `hashlib`).
 
@@ -151,14 +162,19 @@ powers the probe; `4` = G4 driven high to power it),
 
 ## Pending
 
-- Web page, next step: network setup (stored on the board, with a rescue access point; the
-  Wi-Fi password is also the OTA password).
+- Web network setup, possible next step: an access point of its own when no network is
+  reachable, to set it up from scratch.
 - OTA over Ethernet (W5500), with its own password for Ethernet-only projects.
 - Modbus master over RS485, CAN, microSD.
 
 ## Last state
 
-Last module: program upload from the status page (same protocol ideas as the OTA, over
+Last module: Wi-Fi network setup from the status page. Tested on the board: fixed IP changed
+to .251 from the page and confirmed by opening it there; .252 saved and not opened went
+back to .251 by itself after 3 minutes; A + C held at power-up went back to the project's
+.250.
+
+Before that: program upload from the status page (same protocol ideas as the OTA, over
 HTTP). Tested on the board: uploaded the compiled `Baremetal.ino.bin` from the browser in
 STOP, progress shown, the board restarted with it in RUN.
 

@@ -71,6 +71,7 @@ extern "C" {
 #endif
 #if defined(STAMPLC_WEB)
 extern "C" uint8_t runtime_request_plc_state(uint8_t desired_state);  // RUN/STOP desde la web
+#include <Preferences.h>  // red Wi-Fi guardada desde la web (NVS)
 #endif
 #if defined(STAMPLC_OTA)
 volatile int8_t g_ota_pct = -1;      // -1 sin subida; 0..100 durante la subida
@@ -1735,6 +1736,9 @@ void otaStartTask() {
 // /fwinicio?s=TAMANO&h=SHA256&n=NONCE&t=HMAC(K, "WEB" | nonce | "fw:TAMANO:SHA256") abre la
 // sesion y despues POST /firmware lleva el programa cifrado como el OTA (flujo HMAC(Ke, n BE32)
 // con Ke = HMAC(K, "WENC" | nonce)); se comprueba el SHA-256 firmado antes de aceptarlo.
+// Red Wi-Fi (en STOP): /red guarda en la NVS una red que sustituye a la del proyecto; la nueva
+// contrasena viaja cifrada. Se prueba una vez al reiniciar y solo se queda si en 3 minutos llega
+// una peticion a la pagina por esa red; si no, o si se corta la corriente, vuelve la anterior.
 // La contrasena no viaja y cada nonce vale una vez y 30 s. Servidor HTTP minimo propio en el
 // nucleo 0 (como el OTA), solo por Wi-Fi (no sobre el W5500). STAMPLC_NO_WEB la quita.
 #if defined(STAMPLC_WEB)
@@ -1768,7 +1772,13 @@ td:last-child{text-align:right}
 input{flex:1;min-width:150px;padding:8px;border-radius:6px;border:1px solid #555;background:#111;color:#eee;font-size:15px}
 .HORA{background:#1565c0}
 .b{padding:8px 16px;border:0;border-radius:6px;color:#fff;font-weight:700;font-size:15px;cursor:pointer}
-#msg{margin:8px 0 0;min-height:1em}
+#msg,#nmsg{margin:8px 0 0;min-height:1em}
+input[type=checkbox]{flex:none;min-width:0;width:auto}
+.grid{display:grid;grid-template-columns:1fr 1fr;gap:8px 10px;margin-top:8px}
+.grid label{display:flex;flex-direction:column;gap:3px;font-size:13px;color:#aaa}
+.grid label.chk{grid-column:1/-1;flex-direction:row;align-items:center;gap:8px;font-size:15px;color:#eee}
+input:disabled{opacity:.35}
+a{color:#64b5f6}
 </style></head><body>
 <header><h1>StamPLC</h1><span id="st" class="st">...</span></header>
 <p id="err">Sin respuesta de la placa</p>
@@ -1797,8 +1807,25 @@ input{flex:1;min-width:150px;padding:8px;border-radius:6px;border:1px solid #555
 <div class="row" style="margin-top:10px"><input id="fw" type="file" accept=".bin">
 <button class="b HORA" onclick="fwup()">Subir programa</button></div>
 <p id="msg" class="off"></p></section>
+<section><h2>Red Wi-Fi</h2><table><tr><td>Origen</td><td id="netsrc"></td></tr></table>
+<div class="grid">
+<label>Red (SSID)<input id="nssid"></label>
+<label>Contrase&ntilde;a del Wi-Fi<input id="npw" type="password" placeholder="vac&iacute;a = la actual" autocomplete="new-password"></label>
+<label class="chk"><input id="ndhcp" type="checkbox" onchange="dh()"> IP autom&aacute;tica (DHCP)</label>
+<label>IP<input id="nip"></label>
+<label>Puerta de enlace<input id="ngw"></label>
+<label>M&aacute;scara<input id="nmk"></label>
+<label>DNS<input id="ndn"></label>
+</div>
+<div class="row" style="margin-top:8px"><button class="b HORA" onclick="netsave()">Guardar red</button>
+<button class="b STOP" onclick="netproj()">Volver a la red del proyecto</button></div>
+<p id="nmsg" class="off"></p>
+<p class="off">Con el PLC en STOP. La contrase&ntilde;a de la placa (Control) sigue siendo la del Wi-Fi del proyecto.
+Rescate: A y C mantenidos 2 s al encender vuelven a la red del proyecto.</p></section>
 </main>
 <script>
+let NETF=0;
+function dh(){const off=document.getElementById("ndhcp").checked;["nip","ngw","nmk","ndn"].forEach(x=>document.getElementById(x).disabled=off)}
 const D=["","lun","mar","mi&eacute;","jue","vie","s&aacute;b","dom"];
 function dots(id,cls,n,bits,lab){let h="";for(let i=0;i<n;i++)h+='<div class="dot '+cls+((bits>>i)&1?" on":"")+'">'+(lab?lab[i]:i+1)+'</div>';document.getElementById(id).innerHTML=h}
 function dec(v,u){return (v<0?"-":"")+Math.floor(Math.abs(v)/10)+","+Math.abs(v)%10+" "+u}
@@ -1815,6 +1842,8 @@ async function tick(){
   set("temp",dec(j.temp,"&deg;C"));set("vin",(j.vin/1000).toFixed(2).replace(".",",")+" V");set("cur",j.cur+" mA");
   set("hora",j.rtc?String(Math.floor(j.hhmm/100)).padStart(2,"0")+":"+String(j.hhmm%100).padStart(2,"0")+" "+(D[j.wday]||""):off("sin hora"));
   set("net",j.ip+" ("+j.rssi+" dBm)");set("up",up(j.up));
+  if(j.ssid!==undefined){set("netsrc",["Proyecto","Guardada desde la web","En prueba (sin confirmar)"][j.red]||"");
+   if(!NETF){NETF=1;const g=x=>document.getElementById(x);g("nssid").value=j.ssid;g("ndhcp").checked=!!j.dhcp;g("nip").value=j.ip;g("ngw").value=j.gw;g("nmk").value=j.mk;g("ndn").value=j.dn;dh()}}
   set("ds",!j.ds.on?off("no activada"):j.ds.ok?dec(j.ds.t,"&deg;C"):off("sin lectura"));
   set("tof",!j.tof.on?off("no activada"):j.tof.ok?j.tof.mm+" mm":off("sin medida"));
   set("env",!j.env.on?off("no activado"):j.env.ok?dec(j.env.t,"&deg;C")+" &middot; "+dec(j.env.h,"%")+" &middot; "+Math.round(j.env.p/10)+" hPa":off("no conectado"));
@@ -1834,7 +1863,7 @@ function hmac(k,m){if(k.length>64)k=sha(k);const b=new Uint8Array(64);b.set(k);c
 function pbkdf2(p,s,n){let u=hmac(p,cat(s,new Uint8Array([0,0,0,1])));const r=u.slice();for(let i=1;i<n;i++){u=hmac(p,u);for(let j=0;j<32;j++)r[j]^=u[j]}return r}
 const enc=t=>new TextEncoder().encode(t),hx=b=>Array.from(b,x=>x.toString(16).padStart(2,"0")).join(""),uh=t=>new Uint8Array(t.match(/../g).map(x=>parseInt(x,16)));
 let KEY=null,KS="";
-const ERR={run:"Pon el PLC en STOP antes de subir el programa",ocupado:"Ya hay una subida en marcha",tamano:"El archivo no cabe o no es v\u00e1lido",sesion:"Sesi\u00f3n de subida caducada, repite",hash:"El programa lleg\u00f3 da\u00f1ado: no se ha cambiado nada",flash:"Error al grabar: no se ha cambiado nada",tiempo:"La subida se cort\u00f3: no se ha cambiado nada",clave:"Contrase\u00f1a incorrecta",bloqueado:"Bloqueado 1 minuto por intentos fallidos",reto:"Reto caducado, vuelve a pulsar",orden:"Orden no v\u00e1lida",nodisp:"Control no disponible (sin contrase\u00f1a de Wi-Fi)"};
+const ERR={run:"Pon el PLC en STOP primero",datos:"Datos de red no v\u00e1lidos",ocupado:"Ya hay una subida en marcha",tamano:"El archivo no cabe o no es v\u00e1lido",sesion:"Sesi\u00f3n de subida caducada, repite",hash:"El programa lleg\u00f3 da\u00f1ado: no se ha cambiado nada",flash:"Error al grabar: no se ha cambiado nada",tiempo:"La subida se cort\u00f3: no se ha cambiado nada",clave:"Contrase\u00f1a incorrecta",bloqueado:"Bloqueado 1 minuto por intentos fallidos",reto:"Reto caducado, vuelve a pulsar",orden:"Orden no v\u00e1lida",nodisp:"Control no disponible (sin contrase\u00f1a de Wi-Fi)"};
 async function cmd(c){
  const m=document.getElementById("msg");
  if(c==="stop"&&!confirm("\u00bfParar el PLC? Todas las salidas se apagan."))return;
@@ -1855,11 +1884,11 @@ async function cmd(c){
  }catch(e){m.textContent="Sin respuesta de la placa"}
 }
 function be32(n){return new Uint8Array([n>>>24,n>>>16&255,n>>>8&255,n&255])}
-async function key(r){
+async function key(r,m){
  const pw=document.getElementById("pw").value;
  if(!KEY||KS!==pw+r.sal){
   if(!pw)throw "nopw";
-  document.getElementById("msg").textContent="Calculando clave...";await new Promise(x=>setTimeout(x,30));
+  (m||document.getElementById("msg")).textContent="Calculando clave...";await new Promise(x=>setTimeout(x,30));
   KEY=pbkdf2(enc(pw),uh(r.sal),10000);KS=pw+r.sal}
  return KEY}
 async function fwup(){
@@ -1885,6 +1914,39 @@ async function fwup(){
    x.onerror=()=>{m.textContent="Se cort\u00f3 la conexi\u00f3n durante la subida";ko()};x.send(e)});
  }catch(err){m.textContent=err==="nopw"?"Escribe la contrase\u00f1a":"Sin respuesta de la placa"}
 }
+async function netsave(){
+ const m=document.getElementById("nmsg"),g=x=>document.getElementById(x).value.trim();
+ const ss=document.getElementById("nssid").value,np=document.getElementById("npw").value,d=document.getElementById("ndhcp").checked?"1":"0";
+ const ip=d==="1"?"":g("nip"),gw=d==="1"?"":g("ngw"),mk=d==="1"?"":g("nmk"),dn=d==="1"?"":g("ndn");
+ const sb=enc(ss),pb=enc(np),re=/^\d{1,3}(\.\d{1,3}){3}$/;
+ if(sb.length<1||sb.length>32){m.textContent="El nombre de la red debe tener de 1 a 32 caracteres";return}
+ if(np&&(pb.length<8||pb.length>63)){m.textContent="La contrase\u00f1a del Wi-Fi debe tener de 8 a 63 caracteres";return}
+ if(d==="0"&&![ip,gw,mk,dn].every(x=>re.test(x))){m.textContent="Revisa IP, puerta de enlace, m\u00e1scara y DNS";return}
+ if(!confirm("\u00bfGuardar la red y reiniciar la placa? El PLC debe estar en STOP. Despu\u00e9s abre la p\u00e1gina en la direcci\u00f3n nueva antes de 3 minutos; si no, la placa vuelve sola a la red anterior."))return;
+ try{
+  const r=await(await fetch("/reto",{cache:"no-store"})).json();
+  if(!r.ctrl){m.textContent=ERR.nodisp;return}
+  const K=await key(r,m);
+  const pe=new Uint8Array(pb.length);
+  if(np){const kn=hmac(K,cat(enc("WNET"),uh(r.n)));for(let i=0;i<pb.length;i+=32){const st=hmac(kn,be32(i/32));for(let j=0;j<32&&i+j<pb.length;j++)pe[i+j]=pb[i+j]^st[j]}}
+  const sh=hx(sb),ph=np?hx(pe):"",o="red:"+sh+":"+ph+":"+d+":"+ip+":"+gw+":"+mk+":"+dn;
+  const t=hmac(K,cat(enc("WEB"),uh(r.n),enc(o)));
+  const a=await(await fetch("/red?sh="+sh+"&pe="+ph+"&d="+d+"&ip="+ip+"&gw="+gw+"&mk="+mk+"&dn="+dn+"&n="+r.n+"&t="+hx(t),{cache:"no-store"})).json();
+  if(a.ok){m.innerHTML=d==="0"?'Guardada. La placa se reinicia: abre <a href="http://'+ip+'/">http://'+ip+'/</a> antes de 3 minutos para confirmarla.':"Guardada. La placa se reinicia: mira su IP nueva en la pantalla y abre la p\u00e1gina antes de 3 minutos."}
+  else{m.textContent=ERR[a.e]||"Error";if(a.e==="clave")KEY=null}
+ }catch(e){m.textContent=e==="nopw"?"Escribe la contrase\u00f1a de la placa (en Control)":"Sin respuesta de la placa"}
+}
+async function netproj(){
+ const m=document.getElementById("nmsg");
+ if(!confirm("\u00bfBorrar la red guardada y volver a la del proyecto? La placa se reinicia (PLC en STOP)."))return;
+ try{
+  const r=await(await fetch("/reto",{cache:"no-store"})).json();
+  if(!r.ctrl){m.textContent=ERR.nodisp;return}
+  const K=await key(r,m),t=hmac(K,cat(enc("WEB"),uh(r.n),enc("redproy")));
+  const a=await(await fetch("/mando?c=redproy&n="+r.n+"&t="+hx(t),{cache:"no-store"})).json();
+  if(a.ok)m.textContent="La placa se reinicia con la red del proyecto.";else{m.textContent=ERR[a.e]||"Error";if(a.e==="clave")KEY=null}
+ }catch(e){m.textContent=e==="nopw"?"Escribe la contrase\u00f1a de la placa (en Control)":"Sin respuesta de la placa"}
+}
 tick();setInterval(tick,1000);
 </script></body></html>
 )HTML";
@@ -1903,6 +1965,33 @@ void webSend(WiFiClient &c, const char *status, const char *type, const char *bo
     if (w == 0) break;
     sent += w;
   }
+}
+
+#if defined(STAMPLC_OTA)
+// Red guardada desde la web (NVS "stamplc_net": "cfg" = confirmada, "new" = por probar)
+struct NetCfg {
+  char ssid[33];
+  char pwd[64];
+  uint8_t dhcp;
+  uint8_t ip[4], gw[4], mask[4], dns[4];
+  uint32_t proj;  // huella de la red del proyecto cuando se guardo
+};
+static uint8_t g_net_mode = 0;     // 0 = red del proyecto, 1 = guardada, 2 = en prueba
+static NetCfg g_net_cur;           // la que se esta usando si g_net_mode > 0
+static uint32_t g_net_t0 = 0;      // inicio de la prueba
+constexpr uint32_t NET_TRY_MS = 180000;  // 3 minutos para confirmar una red nueva
+#endif
+
+// Texto JSON entre comillas, sin caracteres de control
+static void webJsonStr(char *out, size_t out_n, const char *in) {
+  size_t o = 0;
+  for (; *in && o + 3 < out_n; ++in) {
+    const char ch = *in;
+    if (static_cast<unsigned char>(ch) < 0x20) continue;
+    if (ch == '"' || ch == '\\') out[o++] = '\\';
+    out[o++] = ch;
+  }
+  out[o] = '\0';
 }
 
 void webSendStatus(WiFiClient &c) {
@@ -1925,8 +2014,19 @@ void webSendStatus(WiFiClient &c) {
 #else
   const int env_on = 0, env_ok = 0, env_t = 0, env_h = 0, env_p = 0;
 #endif
-  char b[512];
-  const int n = snprintf(b, sizeof(b),
+  static const uint8_t k_proj_ip[] = {MBTCP_IP};
+  bool dhcp = sizeof(k_proj_ip) < 4;  // el proyecto sin IP fija usa DHCP
+  int red = 0;
+#if defined(STAMPLC_OTA)
+  red = g_net_mode;
+  if (g_net_mode > 0) dhcp = g_net_cur.dhcp != 0;
+#endif
+  char ssid[72];
+  webJsonStr(ssid, sizeof(ssid), WiFi.SSID().c_str());
+  const String gw = WiFi.gatewayIP().toString(), mk = WiFi.subnetMask().toString(),
+               dn = WiFi.dnsIP().toString();
+  char b[768];
+  int n = snprintf(b, sizeof(b),
       "{\"run\":%d,\"ota\":%d,\"ip\":\"%s\",\"rssi\":%d,\"rtc\":%d,\"hhmm\":%u,\"wday\":%u,"
       "\"in\":%u,\"out\":%u,\"btn\":%u,\"temp\":%d,\"vin\":%u,\"cur\":%d,\"up\":%lu,"
       "\"ds\":{\"on\":%d,\"ok\":%d,\"t\":%d},\"tof\":{\"on\":%d,\"ok\":%d,\"mm\":%d},"
@@ -1938,13 +2038,18 @@ void webSendStatus(WiFiClient &c) {
       static_cast<int>(g_cur_ma), static_cast<unsigned long>(millis() / 1000UL),
       g_ds_enabled ? 1 : 0, g_ds_ok ? 1 : 0, static_cast<int>(g_ds_temp_dc),
       tof_on, tof_ok, tof_mm, env_on, env_ok, env_t, env_h, env_p);
+  if (n > 1 && n < static_cast<int>(sizeof(b))) {  // se anade la red antes de la llave final
+    n += snprintf(b + n - 1, sizeof(b) - n + 1,
+                  ",\"red\":%d,\"ssid\":\"%s\",\"dhcp\":%d,\"gw\":\"%s\",\"mk\":\"%s\",\"dn\":\"%s\"}",
+                  red, ssid, dhcp ? 1 : 0, gw.c_str(), mk.c_str(), dn.c_str()) - 1;
+  }
   webSend(c, "200 OK", "application/json", b, n > 0 ? static_cast<size_t>(n) : 0);
 }
 
 // Lee la primera linea de la peticion ("GET /ruta?consulta HTTP/1.1") y descarta las cabeceras.
 bool webReadRequest(WiFiClient &c, char *path, size_t path_n, char *query, size_t query_n,
                     bool &post) {
-  char line[288];
+  char line[512];
   size_t len = 0;
   bool first_done = false;
   uint8_t blank = 0;  // \r\n\r\n: fin de las cabeceras
@@ -2078,6 +2183,238 @@ static void webSendError(WiFiClient &c, const char *e) {
   webSendJsonText(c, b);
 }
 
+// --- Red Wi-Fi guardada desde la web ---
+#define STAMPLC_STR2(...) #__VA_ARGS__
+#define STAMPLC_STR(...) STAMPLC_STR2(__VA_ARGS__)
+#ifndef MBTCP_SSID
+#define MBTCP_SSID ""
+#endif
+
+// Huella de la red del proyecto: si cambia (programa con otra red), manda el proyecto
+static uint32_t netProjHash() {
+  const char *parts[] = {MBTCP_SSID, MBTCP_PWD, STAMPLC_STR(MBTCP_IP), STAMPLC_STR(MBTCP_GATEWAY),
+                         STAMPLC_STR(MBTCP_SUBNET), STAMPLC_STR(MBTCP_DNS)};
+  OtaSha256 s;
+  otaShaInit(s);
+  for (const char *p : parts) {
+    otaShaAdd(s, (const uint8_t *)p, strlen(p));
+    otaShaAdd(s, (const uint8_t *)"\n", 1);
+  }
+  uint8_t h[32];
+  otaShaEnd(s, h);
+  return (uint32_t)h[0] << 24 | (uint32_t)h[1] << 16 | (uint32_t)h[2] << 8 | h[3];
+}
+
+static bool netCfgRead(const char *k, NetCfg &n) {
+  Preferences p;
+  if (!p.begin("stamplc_net", true)) return false;
+  const size_t len = p.getBytes(k, &n, sizeof(n));
+  p.end();
+  n.ssid[sizeof(n.ssid) - 1] = '\0';
+  n.pwd[sizeof(n.pwd) - 1] = '\0';
+  return len == sizeof(n) && n.ssid[0] != '\0';
+}
+
+static void netCfgWrite(const char *k, const NetCfg &n) {
+  Preferences p;
+  if (!p.begin("stamplc_net", false)) return;
+  p.putBytes(k, &n, sizeof(n));
+  p.end();
+}
+
+static void netCfgRemove(const char *k) {
+  Preferences p;
+  if (!p.begin("stamplc_net", false)) return;
+  p.remove(k);
+  p.end();
+}
+
+static void netCfgClearAll() {
+  Preferences p;
+  if (!p.begin("stamplc_net", false)) return;
+  p.clear();
+  p.end();
+}
+
+// Al arrancar (desde modbus_tcp.cpp): primero la red por probar, que se borra ya de la NVS
+// (asi un reinicio o un corte durante la prueba vuelve a la anterior); si no, la confirmada.
+static bool netCfgBegin() {
+  NetCfg n;
+  uint8_t mode = 0;
+  if (netCfgRead("new", n)) {
+    netCfgRemove("new");
+    mode = 2;
+  } else if (netCfgRead("cfg", n)) {
+    mode = 1;
+  } else {
+    return false;
+  }
+  if (n.proj != netProjHash()) {  // el proyecto trae otra red: manda el proyecto
+    netCfgClearAll();
+    Serial.println("[HAL:StamPLC] La red del proyecto ha cambiado: se descarta la guardada desde la web");
+    return false;
+  }
+  if (!n.dhcp) WiFi.config(IPAddress(n.ip), IPAddress(n.gw), IPAddress(n.mask), IPAddress(n.dns));
+  WiFi.begin(n.ssid, n.pwd);
+  g_net_cur = n;
+  g_net_mode = mode;
+  g_net_t0 = millis();
+  Serial.printf("[HAL:StamPLC] Red guardada desde la web%s: %s\n", mode == 2 ? " (en prueba)" : "", n.ssid);
+  return true;
+}
+
+// Llega una peticion por la red en prueba: se confirma
+static void netCfgConfirm() {
+  if (g_net_mode != 2) return;
+  netCfgWrite("cfg", g_net_cur);
+  g_net_mode = 1;
+  Serial.println("[HAL:StamPLC] Red nueva confirmada");
+}
+
+// Sin confirmar en NET_TRY_MS: reinicio, que arranca con la red anterior
+static void netCfgWatch() {
+  if (g_net_mode == 2 && millis() - g_net_t0 > NET_TRY_MS) {
+    Serial.println("[HAL:StamPLC] Red nueva sin confirmar: se vuelve a la anterior");
+    delay(100);
+    ESP.restart();
+  }
+}
+
+// A y C pulsados a la vez (activos en bajo)
+static bool netRescueButtons() {
+  uint8_t raw = 0xFF;
+  if (!i2cReadReg(STAMPLC_PI4IOE_ADDR, PI_REG_INPUT, raw)) return false;
+  return ((raw >> 2) & 0x01) == 0 && (raw & 0x01) == 0;
+}
+
+// Botones A y C mantenidos 2 s al encender: se borra la red guardada (rescate). Se espera a
+// que los pull-up recien activados suban la linea y se exige la pulsacion en todas las
+// lecturas, para que una lectura temprana a 0 no borre la red sin querer.
+static void netCfgRescueCheck() {
+  if (!g_pi4ioe_ok) return;
+  delay(50);
+  if (!netRescueButtons()) return;
+  for (int i = 0; i < 20; ++i) {  // 20 x 100 ms
+    delay(100);
+    if (!netRescueButtons()) return;
+  }
+  netCfgClearAll();
+  Serial.println("[HAL:StamPLC] A + C al encender: red guardada borrada, se usa la del proyecto");
+}
+
+// "a.b.c.d" -> 4 bytes
+static bool webParseIp(const char *s, uint8_t out[4]) {
+  for (int i = 0; i < 4; ++i) {
+    if (*s < '0' || *s > '9') return false;
+    unsigned v = 0;
+    int digits = 0;
+    while (*s >= '0' && *s <= '9') {
+      v = v * 10 + (*s++ - '0');
+      if (++digits > 3 || v > 255) return false;
+    }
+    out[i] = static_cast<uint8_t>(v);
+    if (i < 3) {
+      if (*s != '.') return false;
+      ++s;
+    }
+  }
+  return *s == '\0';
+}
+
+// Comprueba reto y firma de lo firmado (texto); envia el error si falla
+static bool webAuth(WiFiClient &c, const uint8_t nonce[16], const uint8_t tag[32], const char *signed_text,
+                    OtaHmacKey &key) {
+  if (g_ota_locked_until && (int32_t)(millis() - g_ota_locked_until) < 0) {
+    webSendError(c, "bloqueado");
+    return false;
+  }
+  g_ota_locked_until = 0;
+  const bool fresh = g_web_nonce_ok && millis() - g_web_nonce_ms < WEB_NONCE_MS &&
+                     otaEqual(nonce, g_web_nonce, 16);
+  g_web_nonce_ok = false;
+  if (!fresh) { webSendError(c, "reto"); return false; }
+  if (!g_ota_key_ready) {
+    otaPbkdf2(MBTCP_PWD, g_ota_salt, sizeof(g_ota_salt), OTA_ITERATIONS, g_ota_key);
+    g_ota_key_ready = true;
+  }
+  otaHmacKey(key, g_ota_key, sizeof(g_ota_key));
+  uint8_t expect[32];
+  otaHmac(key, (const uint8_t *)"WEB", 3, nonce, 16, (const uint8_t *)signed_text, strlen(signed_text),
+          expect);
+  if (!otaEqual(expect, tag, 32)) {
+    if (++g_ota_fails >= OTA_MAX_FAILS) {
+      g_ota_fails = 0;
+      g_ota_locked_until = millis() + OTA_LOCKOUT_MS;
+      if (!g_ota_locked_until) g_ota_locked_until = 1;
+    }
+    webSendError(c, "clave");
+    return false;
+  }
+  g_ota_fails = 0;
+  return true;
+}
+
+// /red?sh=SSIDHEX&pe=CLAVECIFRADA&d=0|1&ip=&gw=&mk=&dn=&n=&t=
+// Firmado: "red:" sh ":" pe ":" d ":" ip ":" gw ":" mk ":" dn. Clave vacia = la actual.
+static void webNetSave(WiFiClient &c, const char *query) {
+  if (!webCtrlAvailable()) { webSendError(c, "nodisp"); return; }
+  char sh[72], pe[136], d[4], ip[20], gw[20], mk[20], dn[20], nhex[40], thex[72];
+  uint8_t nonce[16], tag[32];
+  if (!webQueryGet(query, "sh", sh, sizeof(sh)) || !webQueryGet(query, "pe", pe, sizeof(pe)) ||
+      !webQueryGet(query, "d", d, sizeof(d)) || !webQueryGet(query, "ip", ip, sizeof(ip)) ||
+      !webQueryGet(query, "gw", gw, sizeof(gw)) || !webQueryGet(query, "mk", mk, sizeof(mk)) ||
+      !webQueryGet(query, "dn", dn, sizeof(dn)) || !webQueryGet(query, "n", nhex, sizeof(nhex)) ||
+      !webQueryGet(query, "t", thex, sizeof(thex)) || !webUnhex(nhex, nonce, sizeof(nonce)) ||
+      !webUnhex(thex, tag, sizeof(tag))) {
+    webSendError(c, "orden");
+    return;
+  }
+  NetCfg n;
+  memset(&n, 0, sizeof(n));
+  const size_t ssid_len = strlen(sh) / 2, pwd_len = strlen(pe) / 2;
+  if (strlen(sh) % 2 || ssid_len < 1 || ssid_len > 32 || !webUnhex(sh, (uint8_t *)n.ssid, ssid_len) ||
+      strlen(pe) % 2 || pwd_len > 63 || (pwd_len > 0 && pwd_len < 8) ||
+      (strcmp(d, "0") != 0 && strcmp(d, "1") != 0)) {
+    webSendError(c, "datos");
+    return;
+  }
+  n.dhcp = d[0] == '1';
+  if (!n.dhcp && (!webParseIp(ip, n.ip) || !webParseIp(gw, n.gw) || !webParseIp(mk, n.mask) ||
+                  !webParseIp(dn, n.dns))) {
+    webSendError(c, "datos");
+    return;
+  }
+  uint8_t enc_pwd[64];
+  if (pwd_len && !webUnhex(pe, enc_pwd, pwd_len)) { webSendError(c, "datos"); return; }
+
+  char signed_text[320];
+  snprintf(signed_text, sizeof(signed_text), "red:%s:%s:%s:%s:%s:%s:%s", sh, pe, d, ip, gw, mk, dn);
+  OtaHmacKey key;
+  if (!webAuth(c, nonce, tag, signed_text, key)) return;
+  if (!otaPlcStopped()) { webSendError(c, "run"); return; }
+
+  if (pwd_len) {  // descifrar: flujo HMAC(Kn, i BE32) con Kn = HMAC(K, "WNET" | nonce)
+    uint8_t kn[32], stream[32], cb[4];
+    otaHmac(key, (const uint8_t *)"WNET", 4, nonce, 16, nullptr, 0, kn);
+    OtaHmacKey knk;
+    otaHmacKey(knk, kn, sizeof(kn));
+    for (size_t i = 0; i < pwd_len; i += 32) {
+      otaPutBe32(cb, static_cast<uint32_t>(i / 32));
+      otaHmac(knk, cb, 4, nullptr, 0, nullptr, 0, stream);
+      for (size_t j = 0; j < 32 && i + j < pwd_len; ++j) n.pwd[i + j] = static_cast<char>(enc_pwd[i + j] ^ stream[j]);
+    }
+    n.pwd[pwd_len] = '\0';
+  } else {  // la contrasena actual
+    strlcpy(n.pwd, g_net_mode > 0 ? g_net_cur.pwd : MBTCP_PWD, sizeof(n.pwd));
+  }
+  n.proj = netProjHash();
+  netCfgWrite("new", n);
+  webSendJsonText(c, "{\"ok\":1}");
+  c.flush();
+  delay(500);  // que la respuesta llegue antes del reinicio
+  ESP.restart();
+}
+
 static void webCommand(WiFiClient &c, const char *query) {
   if (!webCtrlAvailable()) { webSendError(c, "nodisp"); return; }
   char cmd[8], val[12] = "", nhex[40], thex[72];
@@ -2089,10 +2426,11 @@ static void webCommand(WiFiClient &c, const char *query) {
     return;
   }
   webQueryGet(query, "v", val, sizeof(val));
-  enum { CMD_RUN, CMD_STOP, CMD_TIME } what;
+  enum { CMD_RUN, CMD_STOP, CMD_TIME, CMD_NET_PROJECT } what;
   uint32_t value = 0;
   if (strcmp(cmd, "run") == 0 && val[0] == '\0') what = CMD_RUN;
   else if (strcmp(cmd, "stop") == 0 && val[0] == '\0') what = CMD_STOP;
+  else if (strcmp(cmd, "redproy") == 0 && val[0] == '\0') what = CMD_NET_PROJECT;
   else if (strcmp(cmd, "hora") == 0) {
     // Segundos desde 2000 en hora local, solo cifras y dentro de 2000-2099
     size_t n = strlen(val);
@@ -2141,6 +2479,15 @@ static void webCommand(WiFiClient &c, const char *query) {
     return;
   }
   g_ota_fails = 0;
+  if (what == CMD_NET_PROJECT) {  // borrar la red guardada y volver a la del proyecto (en STOP)
+    if (!otaPlcStopped()) { webSendError(c, "run"); return; }
+    netCfgClearAll();
+    webSendJsonText(c, "{\"ok\":1}");
+    c.flush();
+    delay(500);
+    ESP.restart();
+    return;
+  }
   if (what == CMD_TIME) g_web_rtc_set = value;
   else runtime_request_plc_state(what == CMD_RUN ? PLC_STATE_RUNNING : PLC_STATE_STOPPED);
   webSendJsonText(c, "{\"ok\":1}");
@@ -2293,13 +2640,17 @@ void webTask(void *) {
     }
 #if defined(STAMPLC_OTA)
     webFwExpire();
+    netCfgWatch();
 #endif
     if (listening) {
       WiFiClient client = server.accept();
       if (client) {
-        char path[32], query[256];
+        char path[32], query[448];
         bool post = false;
         if (webReadRequest(client, path, sizeof(path), query, sizeof(query), post)) {
+#if defined(STAMPLC_OTA)
+          netCfgConfirm();  // llega por la red en prueba: se queda
+#endif
           if (post) {
 #if defined(STAMPLC_OTA)
             if (strcmp(path, "/firmware") == 0) webFwData(client);
@@ -2317,6 +2668,8 @@ void webTask(void *) {
             webCommand(client, query);
           } else if (strcmp(path, "/fwinicio") == 0) {
             webFwStart(client, query);
+          } else if (strcmp(path, "/red") == 0) {
+            webNetSave(client, query);
 #endif
           } else {
             webSend(client, "404 Not Found", "text/plain", "No encontrado", 13);
@@ -2335,6 +2688,11 @@ void webStartTask() {
 }
 #endif
 } // namespace
+
+#if defined(STAMPLC_WEB) && defined(STAMPLC_OTA)
+// modbus_tcp.cpp: arranca el Wi-Fi con la red guardada desde la pagina web, si la hay
+extern "C" bool mbtcp_wifi_begin_override(void) { return netCfgBegin(); }
+#endif
 
 uint8_t pinMask_DIN[1]  = {0};
 uint8_t pinMask_AIN[1]  = {0};
@@ -2415,6 +2773,9 @@ void hardwareInit() {
   if (!g_pi4ioe_ok) {
     Serial.println("[HAL:StamPLC] Error inicializando PI4IOE5V6408 en 0x43");
   }
+#if defined(STAMPLC_WEB) && defined(STAMPLC_OTA)
+  netCfgRescueCheck();  // A y C pulsados al encender: se borra la red guardada desde la web
+#endif
 
 #if !defined(STAMPLC_NO_DISPLAY)
   displayStartTask();
