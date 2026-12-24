@@ -64,6 +64,10 @@ extern "C" {
 #include <esp_random.h>
 #include <esp_mac.h>
 #endif
+// Pagina web de estado (solo lectura) en http://IP/, por Wi-Fi. STAMPLC_NO_WEB la quita.
+#if defined(MBTCP_WIFI) && !defined(STAMPLC_NO_WEB)
+#define STAMPLC_WEB
+#endif
 #if defined(STAMPLC_OTA)
 volatile int8_t g_ota_pct = -1;      // -1 sin subida; 0..100 durante la subida
 #endif
@@ -1056,6 +1060,7 @@ constexpr uint16_t COL_RED    = 0xF800;
 constexpr uint16_t COL_ORANGE = 0xFD20;
 
 volatile uint8_t g_in_bits = 0;  // IN1..IN8 (bit 0 = IN1), para la pantalla
+volatile uint8_t g_btn_bits = 0;  // botones A, B, C (bit 0 = A), para la pagina web
 
 class StamPlcDisplay : public lgfx::LGFX_Device {
   lgfx::Panel_ST7789 _panel;
@@ -1717,6 +1722,210 @@ void otaStartTask() {
   xTaskCreatePinnedToCore(otaTask, "stamplc_ota", 8192, nullptr, 1, nullptr, 0);
 }
 #endif
+
+// --- Pagina web de estado (solo lectura) ---
+// http://IP/ muestra el estado de la placa y se refresca sola con /estado.json. Solo lee:
+// no cambia nada en el PLC. Servidor HTTP minimo propio en el nucleo 0 (como el OTA), solo
+// por Wi-Fi (no sobre el W5500). STAMPLC_NO_WEB la quita del firmware.
+#if defined(STAMPLC_WEB)
+constexpr uint16_t WEB_PORT = 80;
+constexpr uint32_t WEB_REQ_TIMEOUT_MS = 1000;
+
+const char WEB_PAGE[] = R"HTML(<!DOCTYPE html>
+<html lang="es"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<link rel="icon" href="data:,">
+<title>StamPLC</title>
+<style>
+body{font-family:system-ui,sans-serif;margin:0;background:#111;color:#eee}
+header{display:flex;justify-content:space-between;align-items:center;padding:10px 14px;background:#222}
+h1{font-size:18px;margin:0}
+main{padding:10px 14px;max-width:560px}
+section{background:#1b1b1b;border-radius:8px;padding:10px 12px;margin:10px 0}
+h2{font-size:14px;color:#aaa;margin:0 0 8px;font-weight:600}
+.row{display:flex;flex-wrap:wrap;gap:8px}
+.dot{width:34px;height:34px;border-radius:50%;border:2px solid #555;display:flex;align-items:center;justify-content:center;font-size:13px;color:#888}
+.in.on{background:#2e7d32;border-color:#2e7d32;color:#000}
+.out.on{background:#c62828;border-color:#c62828;color:#fff}
+.btn.on{background:#1565c0;border-color:#1565c0;color:#fff}
+table{width:100%;border-collapse:collapse}
+td{padding:3px 0}
+td:last-child{text-align:right}
+.st{font-weight:700;padding:2px 8px;border-radius:4px}
+.RUN{background:#2e7d32}.STOP{background:#c62828}.OTA{background:#ef6c00}
+.off{color:#777}
+#err{color:#ef6c00;display:none;padding:0 14px}
+</style></head><body>
+<header><h1>StamPLC</h1><span id="st" class="st">...</span></header>
+<p id="err">Sin respuesta de la placa</p>
+<main>
+<section><h2>Entradas</h2><div class="row" id="in"></div></section>
+<section><h2>Rel&eacute;s</h2><div class="row" id="out"></div></section>
+<section><h2>Botones</h2><div class="row" id="btn"></div></section>
+<section><h2>Placa</h2><table>
+<tr><td>Temperatura</td><td id="temp"></td></tr>
+<tr><td>Alimentaci&oacute;n</td><td id="vin"></td></tr>
+<tr><td>Corriente conector IO</td><td id="cur"></td></tr>
+<tr><td>Hora (RTC)</td><td id="hora"></td></tr>
+<tr><td>Red</td><td id="net"></td></tr>
+<tr><td>Encendida hace</td><td id="up"></td></tr>
+</table></section>
+<section><h2>Sensores</h2><table>
+<tr><td>Sonda DS18B20</td><td id="ds"></td></tr>
+<tr><td>Distancia (ToF)</td><td id="tof"></td></tr>
+<tr><td>Ambiente (ENV-III)</td><td id="env"></td></tr>
+</table></section>
+</main>
+<script>
+const D=["","lun","mar","mi&eacute;","jue","vie","s&aacute;b","dom"];
+function dots(id,cls,n,bits,lab){let h="";for(let i=0;i<n;i++)h+='<div class="dot '+cls+((bits>>i)&1?" on":"")+'">'+(lab?lab[i]:i+1)+'</div>';document.getElementById(id).innerHTML=h}
+function dec(v,u){return (v<0?"-":"")+Math.floor(Math.abs(v)/10)+","+Math.abs(v)%10+" "+u}
+function set(id,t){document.getElementById(id).innerHTML=t}
+function off(t){return '<span class="off">'+t+'</span>'}
+function up(s){const d=Math.floor(s/86400),h=Math.floor(s%86400/3600),m=Math.floor(s%3600/60);return (d?d+" d ":"")+h+" h "+m+" min"}
+async function tick(){
+ try{
+  const r=await fetch("/estado.json",{cache:"no-store"});const j=await r.json();
+  document.getElementById("err").style.display="none";
+  const st=document.getElementById("st");
+  if(j.ota>=0){st.textContent="OTA "+j.ota+"%";st.className="st OTA"}else{st.textContent=j.run?"RUN":"STOP";st.className="st "+(j.run?"RUN":"STOP")}
+  dots("in","in",8,j.in);dots("out","out",4,j.out);dots("btn","btn",3,j.btn,["A","B","C"]);
+  set("temp",dec(j.temp,"&deg;C"));set("vin",(j.vin/1000).toFixed(2).replace(".",",")+" V");set("cur",j.cur+" mA");
+  set("hora",j.rtc?String(Math.floor(j.hhmm/100)).padStart(2,"0")+":"+String(j.hhmm%100).padStart(2,"0")+" "+(D[j.wday]||""):off("sin hora"));
+  set("net",j.ip+" ("+j.rssi+" dBm)");set("up",up(j.up));
+  set("ds",!j.ds.on?off("no activada"):j.ds.ok?dec(j.ds.t,"&deg;C"):off("sin lectura"));
+  set("tof",!j.tof.on?off("no activada"):j.tof.ok?j.tof.mm+" mm":off("sin medida"));
+  set("env",!j.env.on?off("no activado"):j.env.ok?dec(j.env.t,"&deg;C")+" &middot; "+dec(j.env.h,"%")+" &middot; "+Math.round(j.env.p/10)+" hPa":off("no conectado"));
+ }catch(e){document.getElementById("err").style.display="block"}
+}
+tick();setInterval(tick,1000);
+</script></body></html>
+)HTML";
+
+void webSend(WiFiClient &c, const char *status, const char *type, const char *body, size_t len) {
+  char head[192];
+  const int n = snprintf(head, sizeof(head),
+                         "HTTP/1.1 %s\r\nContent-Type: %s\r\nContent-Length: %u\r\n"
+                         "Cache-Control: no-store\r\nConnection: close\r\n\r\n",
+                         status, type, static_cast<unsigned>(len));
+  c.write(reinterpret_cast<const uint8_t *>(head), n);
+  size_t sent = 0;
+  while (sent < len) {  // en trozos: el envio por Wi-Fi acepta poco de una vez
+    const size_t chunk = len - sent > 1024 ? 1024 : len - sent;
+    const size_t w = c.write(reinterpret_cast<const uint8_t *>(body) + sent, chunk);
+    if (w == 0) break;
+    sent += w;
+  }
+}
+
+void webSendStatus(WiFiClient &c) {
+  const int ota =
+#if defined(STAMPLC_OTA)
+      g_ota_pct;
+#else
+      -1;
+#endif
+  const bool run = runtime_get_plc_state() == PLC_STATE_RUNNING;
+  const String ip = WiFi.localIP().toString();
+#if defined(STAMPLC_TOF)
+  const int tof_on = g_tof_present ? 1 : 0, tof_ok = g_tof_ok ? 1 : 0, tof_mm = g_tof_mm;
+#else
+  const int tof_on = 0, tof_ok = 0, tof_mm = -1;
+#endif
+#if defined(STAMPLC_ENV3)
+  const int env_ok = g_env_ok ? 1 : 0, env_t = g_env_temp_dc, env_h = g_env_hum_dp, env_p = g_env_pres_dh;
+  const int env_on = 1;
+#else
+  const int env_on = 0, env_ok = 0, env_t = 0, env_h = 0, env_p = 0;
+#endif
+  char b[512];
+  const int n = snprintf(b, sizeof(b),
+      "{\"run\":%d,\"ota\":%d,\"ip\":\"%s\",\"rssi\":%d,\"rtc\":%d,\"hhmm\":%u,\"wday\":%u,"
+      "\"in\":%u,\"out\":%u,\"btn\":%u,\"temp\":%d,\"vin\":%u,\"cur\":%d,\"up\":%lu,"
+      "\"ds\":{\"on\":%d,\"ok\":%d,\"t\":%d},\"tof\":{\"on\":%d,\"ok\":%d,\"mm\":%d},"
+      "\"env\":{\"on\":%d,\"ok\":%d,\"t\":%d,\"h\":%d,\"p\":%d}}",
+      run ? 1 : 0, ota, ip.c_str(), static_cast<int>(g_wifi_rssi), g_rtc_ok ? 1 : 0,
+      static_cast<unsigned>(g_rtc_hhmm), static_cast<unsigned>(g_rtc_wday),
+      static_cast<unsigned>(g_in_bits), static_cast<unsigned>(g_out_p0_cache & 0x0F),
+      static_cast<unsigned>(g_btn_bits), static_cast<int>(g_temp_dc), static_cast<unsigned>(g_vin_mv),
+      static_cast<int>(g_cur_ma), static_cast<unsigned long>(millis() / 1000UL),
+      g_ds_enabled ? 1 : 0, g_ds_ok ? 1 : 0, static_cast<int>(g_ds_temp_dc),
+      tof_on, tof_ok, tof_mm, env_on, env_ok, env_t, env_h, env_p);
+  webSend(c, "200 OK", "application/json", b, n > 0 ? static_cast<size_t>(n) : 0);
+}
+
+// Lee la primera linea de la peticion ("GET /ruta HTTP/1.1") y descarta las cabeceras.
+bool webReadRequest(WiFiClient &c, char *path, size_t path_n) {
+  char line[96];
+  size_t len = 0;
+  bool first_done = false;
+  uint8_t blank = 0;  // \r\n\r\n: fin de las cabeceras
+  const uint32_t t0 = millis();
+  while (c.connected() && millis() - t0 < WEB_REQ_TIMEOUT_MS) {
+    if (!c.available()) {
+      vTaskDelay(pdMS_TO_TICKS(2));
+      continue;
+    }
+    const char ch = static_cast<char>(c.read());
+    if (!first_done) {
+      if (ch == '\n') {
+        line[len] = '\0';
+        first_done = true;
+      } else if (ch != '\r' && len < sizeof(line) - 1) {
+        line[len++] = ch;
+      }
+    }
+    blank = (ch == '\r' || ch == '\n') ? blank + 1 : 0;
+    if (first_done && blank >= 4) break;
+  }
+  if (!first_done || strncmp(line, "GET ", 4) != 0) return false;
+  const char *p = line + 4;
+  size_t i = 0;
+  while (*p && *p != ' ' && *p != '?' && i < path_n - 1) path[i++] = *p++;
+  path[i] = '\0';
+  return true;
+}
+
+void webTask(void *) {
+  static WiFiServer server(WEB_PORT);
+  bool listening = false;
+  for (;;) {
+    bool can = WiFi.status() == WL_CONNECTED;
+#if defined(STAMPLC_W5500)
+    if (netIsEthernet()) can = false;
+#endif
+    if (can && !listening) {
+      server.begin();
+      listening = true;
+    } else if (!can && listening) {
+      server.end();
+      listening = false;
+    }
+    if (listening) {
+      WiFiClient client = server.accept();
+      if (client) {
+        char path[32];
+        if (webReadRequest(client, path, sizeof(path))) {
+          if (strcmp(path, "/") == 0) {
+            webSend(client, "200 OK", "text/html; charset=utf-8", WEB_PAGE, sizeof(WEB_PAGE) - 1);
+          } else if (strcmp(path, "/estado.json") == 0) {
+            webSendStatus(client);
+          } else {
+            webSend(client, "404 Not Found", "text/plain", "No encontrado", 13);
+          }
+        }
+        client.flush();
+        client.stop();
+      }
+    }
+    vTaskDelay(pdMS_TO_TICKS(20));
+  }
+}
+
+void webStartTask() {
+  xTaskCreatePinnedToCore(webTask, "stamplc_web", 6144, nullptr, 1, nullptr, 0);
+}
+#endif
 } // namespace
 
 uint8_t pinMask_DIN[1]  = {0};
@@ -1805,6 +2014,9 @@ void hardwareInit() {
 #if defined(STAMPLC_OTA)
   otaStartTask();
 #endif
+#if defined(STAMPLC_WEB)
+  webStartTask();
+#endif
 #if defined(STAMPLC_PORTA)
   portaStartTask();
 #endif
@@ -1842,9 +2054,13 @@ void updateInputBuffers() {
     } else {
       // A = P2 -> %IX1.0, B = P1 -> %IX1.1, C = P0 -> %IX1.2
       const uint8_t bits[3] = {2, 1, 0};
+      uint8_t btn = 0;
       for (int i = 0; i < 3; ++i) {
-        setInputBit(1, i, ((raw >> bits[i]) & 0x01) == 0);
+        const bool pressed = ((raw >> bits[i]) & 0x01) == 0;
+        setInputBit(1, i, pressed);
+        if (pressed) btn |= static_cast<uint8_t>(1U << i);
       }
+      g_btn_bits = btn;
     }
   }
 

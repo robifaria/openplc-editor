@@ -57,8 +57,8 @@ Firmware size with everything: about 1.11 MB of 3.3 MB (`default_8MB`, two OTA s
 ## How the HAL and the runtime fit
 
 - **Tasks:** PLC scan on core 1 (`updateInputBuffers` → program → `updateOutputBuffers`);
-  display (`stamplc_lcd`), OTA server (`stamplc_ota`) and PORT.A sensors (`stamplc_porta`) on
-  core 0, priority 1. Values cross between tasks as `volatile` globals.
+  display (`stamplc_lcd`), OTA server (`stamplc_ota`), status web page (`stamplc_web`) and
+  PORT.A sensors (`stamplc_porta`) on core 0, priority 1. Values cross between tasks as `volatile` globals.
 - **Buses:** internal I2C `Wire` (SDA G13, SCL G15; AW9523B 0x59, PI4IOE5V6408 0x43, LM75B
   0x48, INA226 0x40, RX8130CE 0x32), PORT.A I2C `Wire1` (SDA G2, SCL G1), SPI shared by the
   display and the W5500 (SCK G7, MOSI G8, MISO G9; display CS G12, W5500 CS G11; with
@@ -135,16 +135,23 @@ by the analog outputs), hence 38, 39 and 43. Next free: `%IX2.1`, `%IW11`, `%QW3
 `STAMPLC_NTP_SERVER1` / `STAMPLC_NTP_SERVER2` (after the gateway; default `pool.ntp.org`,
 `time.google.com`), `STAMPLC_1WIRE_PIN` (5) / `STAMPLC_1WIRE_PWR_PIN` (`-1` = no pin
 powers the probe; `4` = G4 driven high to power it),
-`STAMPLC_NO_DISPLAY`, `STAMPLC_NO_OTA`, `STAMPLC_NO_TOF`, `STAMPLC_NO_ENV3`.
+`STAMPLC_NO_DISPLAY`, `STAMPLC_NO_OTA`, `STAMPLC_NO_TOF`, `STAMPLC_NO_ENV3`, `STAMPLC_NO_WEB`.
 
 ## Pending
 
-- Web page on the board to upload firmware and set the network (same crypto as the script).
+- Web page, next steps: RUN/STOP and RTC time, network setup, firmware upload (same crypto
+  as the script; the browser blocks its own crypto on plain HTTP, so it must be in the page).
+- OTA over Ethernet (W5500), with its own password for Ethernet-only projects.
 - Modbus master over RS485, CAN, microSD.
 
 ## Last state
 
-Last module: the DS18B20 is no longer powered from a GPIO by default
+Last module: read-only status page in the browser (`http://IP/` and `/estado.json`), own
+minimal HTTP server on port 80 in the `stamplc_web` task (core 0), only over Wi-Fi. Tested
+on the board: the page loads, refreshes every second and follows the inputs, the buttons
+and the relays they drive, and the ToF and ENV-III readings.
+
+Before that: the DS18B20 is no longer powered from a GPIO by default
 (`STAMPLC_1WIRE_PWR_PIN` defaults to `-1`). It is powered at 3.3 V through a regulator
 from the PORT.C 5 V wire, so a forgotten setting can only leave the probe unread, never
 put a GPIO against a supply. G4 powering stays available with `STAMPLC_1WIRE_PWR_PIN 4`.
