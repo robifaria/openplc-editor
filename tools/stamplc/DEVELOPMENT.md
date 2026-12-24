@@ -88,6 +88,10 @@ Firmware size with everything: about 1.11 MB of 3.3 MB (`default_8MB`, two OTA s
 - **OTA:** own protocol on TCP 3232, only in STOP and on Wi-Fi; the protocol is described in
   the HAL. Crypto (SHA-256, HMAC, PBKDF2) is implemented in the HAL because the mbedTLS API
   changes between core versions; keep it byte-compatible with `upload_ota.py`.
+- **Web RUN/STOP:** `GET /reto` returns the OTA salt and a 16-byte nonce (one use, 30 s);
+  `GET /mando?c=run|stop&n=NONCE&t=HMAC(K, "WEB" | nonce | command)` with the OTA key K.
+  Shares the OTA failure counter and lockout. The page's JavaScript SHA-256/HMAC/PBKDF2 must
+  give the same results as the HAL's (checked against Python's `hashlib`).
 
 ## Addresses: used and reserved
 
@@ -139,14 +143,18 @@ powers the probe; `4` = G4 driven high to power it),
 
 ## Pending
 
-- Web page, next steps: RUN/STOP and RTC time, network setup, firmware upload (same crypto
+- Web page, next steps: RTC time, network setup, firmware upload (same crypto
   as the script; the browser blocks its own crypto on plain HTTP, so it must be in the page).
 - OTA over Ethernet (W5500), with its own password for Ethernet-only projects.
 - Modbus master over RS485, CAN, microSD.
 
 ## Last state
 
-Last module: read-only status page in the browser (`http://IP/` and `/estado.json`), own
+Last module: RUN/STOP from the status page with the Wi-Fi password (challenge-response, same
+key and lockout as the OTA). Tested on the board: STOP (with confirmation) and RUN from the
+browser, and wrong passwords rejected until the lockout.
+
+Before that: read-only status page in the browser (`http://IP/` and `/estado.json`), own
 minimal HTTP server on port 80 in the `stamplc_web` task (core 0), only over Wi-Fi. Tested
 on the board: the page loads, refreshes every second and follows the inputs, the buttons
 and the relays they drive, and the ToF and ENV-III readings.

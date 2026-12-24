@@ -64,9 +64,13 @@ extern "C" {
 #include <esp_random.h>
 #include <esp_mac.h>
 #endif
-// Pagina web de estado (solo lectura) en http://IP/, por Wi-Fi. STAMPLC_NO_WEB la quita.
+// Pagina web de estado en http://IP/, por Wi-Fi; con OTA, tambien RUN/STOP con contrasena.
+// STAMPLC_NO_WEB la quita.
 #if defined(MBTCP_WIFI) && !defined(STAMPLC_NO_WEB)
 #define STAMPLC_WEB
+#endif
+#if defined(STAMPLC_WEB)
+extern "C" uint8_t runtime_request_plc_state(uint8_t desired_state);  // RUN/STOP desde la web
 #endif
 #if defined(STAMPLC_OTA)
 volatile int8_t g_ota_pct = -1;      // -1 sin subida; 0..100 durante la subida
@@ -1723,10 +1727,12 @@ void otaStartTask() {
 }
 #endif
 
-// --- Pagina web de estado (solo lectura) ---
-// http://IP/ muestra el estado de la placa y se refresca sola con /estado.json. Solo lee:
-// no cambia nada en el PLC. Servidor HTTP minimo propio en el nucleo 0 (como el OTA), solo
-// por Wi-Fi (no sobre el W5500). STAMPLC_NO_WEB la quita del firmware.
+// --- Pagina web de estado ---
+// http://IP/ muestra el estado de la placa y se refresca sola con /estado.json. Con OTA
+// activo (hay contrasena de Wi-Fi), tambien RUN/STOP con contrasena: /reto da un nonce y
+// /mando?c=run|stop&n=NONCE&t=HMAC(K, "WEB" | nonce | orden), con la misma clave K que el OTA.
+// La contrasena no viaja y cada nonce vale una vez y 30 s. Servidor HTTP minimo propio en el
+// nucleo 0 (como el OTA), solo por Wi-Fi (no sobre el W5500). STAMPLC_NO_WEB la quita.
 #if defined(STAMPLC_WEB)
 constexpr uint16_t WEB_PORT = 80;
 constexpr uint32_t WEB_REQ_TIMEOUT_MS = 1000;
@@ -1755,6 +1761,9 @@ td:last-child{text-align:right}
 .RUN{background:#2e7d32}.STOP{background:#c62828}.OTA{background:#ef6c00}
 .off{color:#777}
 #err{color:#ef6c00;display:none;padding:0 14px}
+input{flex:1;min-width:150px;padding:8px;border-radius:6px;border:1px solid #555;background:#111;color:#eee;font-size:15px}
+.b{padding:8px 16px;border:0;border-radius:6px;color:#fff;font-weight:700;font-size:15px;cursor:pointer}
+#msg{margin:8px 0 0;min-height:1em}
 </style></head><body>
 <header><h1>StamPLC</h1><span id="st" class="st">...</span></header>
 <p id="err">Sin respuesta de la placa</p>
@@ -1775,6 +1784,10 @@ td:last-child{text-align:right}
 <tr><td>Distancia (ToF)</td><td id="tof"></td></tr>
 <tr><td>Ambiente (ENV-III)</td><td id="env"></td></tr>
 </table></section>
+<section><h2>Control</h2><div class="row">
+<input id="pw" type="password" placeholder="Contrase&ntilde;a del Wi-Fi" autocomplete="current-password">
+<button class="b RUN" onclick="cmd('run')">RUN</button><button class="b STOP" onclick="cmd('stop')">STOP</button>
+</div><p id="msg" class="off"></p></section>
 </main>
 <script>
 const D=["","lun","mar","mi&eacute;","jue","vie","s&aacute;b","dom"];
@@ -1797,6 +1810,38 @@ async function tick(){
   set("tof",!j.tof.on?off("no activada"):j.tof.ok?j.tof.mm+" mm":off("sin medida"));
   set("env",!j.env.on?off("no activado"):j.env.ok?dec(j.env.t,"&deg;C")+" &middot; "+dec(j.env.h,"%")+" &middot; "+Math.round(j.env.p/10)+" hPa":off("no conectado"));
  }catch(e){document.getElementById("err").style.display="block"}
+}
+const KK=[0x428a2f98,0x71374491,0xb5c0fbcf,0xe9b5dba5,0x3956c25b,0x59f111f1,0x923f82a4,0xab1c5ed5,0xd807aa98,0x12835b01,0x243185be,0x550c7dc3,0x72be5d74,0x80deb1fe,0x9bdc06a7,0xc19bf174,0xe49b69c1,0xefbe4786,0x0fc19dc6,0x240ca1cc,0x2de92c6f,0x4a7484aa,0x5cb0a9dc,0x76f988da,0x983e5152,0xa831c66d,0xb00327c8,0xbf597fc7,0xc6e00bf3,0xd5a79147,0x06ca6351,0x14292967,0x27b70a85,0x2e1b2138,0x4d2c6dfc,0x53380d13,0x650a7354,0x766a0abb,0x81c2c92e,0x92722c85,0xa2bfe8a1,0xa81a664b,0xc24b8b70,0xc76c51a3,0xd192e819,0xd6990624,0xf40e3585,0x106aa070,0x19a4c116,0x1e376c08,0x2748774c,0x34b0bcb5,0x391c0cb3,0x4ed8aa4a,0x5b9cca4f,0x682e6ff3,0x748f82ee,0x78a5636f,0x84c87814,0x8cc70208,0x90befffa,0xa4506ceb,0xbef9a3f7,0xc67178f2];
+function sha(d){const l=d.length,n=((l+72)>>6)<<6,b=new Uint8Array(n);b.set(d);b[l]=128;const v=new DataView(b.buffer);v.setUint32(n-4,l*8);
+let h=[0x6a09e667,0xbb67ae85,0x3c6ef372,0xa54ff53a,0x510e527f,0x9b05688c,0x1f83d9ab,0x5be0cd19];const w=new Uint32Array(64);
+for(let o=0;o<n;o+=64){for(let i=0;i<16;i++)w[i]=v.getUint32(o+i*4);
+for(let i=16;i<64;i++){const x=w[i-15],y=w[i-2];w[i]=((x>>>7|x<<25)^(x>>>18|x<<14)^(x>>>3))+w[i-7]+((y>>>17|y<<15)^(y>>>19|y<<13)^(y>>>10))+w[i-16]}
+let[a,bb,c,dd,e,f,g,hh]=h;
+for(let i=0;i<64;i++){const t1=(hh+((e>>>6|e<<26)^(e>>>11|e<<21)^(e>>>25|e<<7))+((e&f)^(~e&g))+KK[i]+w[i])|0,t2=(((a>>>2|a<<30)^(a>>>13|a<<19)^(a>>>22|a<<10))+((a&bb)^(a&c)^(bb&c)))|0;hh=g;g=f;f=e;e=(dd+t1)|0;dd=c;c=bb;bb=a;a=(t1+t2)|0}
+h=[h[0]+a|0,h[1]+bb|0,h[2]+c|0,h[3]+dd|0,h[4]+e|0,h[5]+f|0,h[6]+g|0,h[7]+hh|0]}
+const r=new Uint8Array(32),rv=new DataView(r.buffer);h.forEach((x,i)=>rv.setUint32(i*4,x>>>0));return r}
+function cat(...p){const r=new Uint8Array(p.reduce((s,x)=>s+x.length,0));let o=0;for(const x of p){r.set(x,o);o+=x.length}return r}
+function hmac(k,m){if(k.length>64)k=sha(k);const b=new Uint8Array(64);b.set(k);const i=b.map(x=>x^54),o=b.map(x=>x^92);return sha(cat(o,sha(cat(i,m))))}
+function pbkdf2(p,s,n){let u=hmac(p,cat(s,new Uint8Array([0,0,0,1])));const r=u.slice();for(let i=1;i<n;i++){u=hmac(p,u);for(let j=0;j<32;j++)r[j]^=u[j]}return r}
+const enc=t=>new TextEncoder().encode(t),hx=b=>Array.from(b,x=>x.toString(16).padStart(2,"0")).join(""),uh=t=>new Uint8Array(t.match(/../g).map(x=>parseInt(x,16)));
+let KEY=null,KS="";
+const ERR={clave:"Contrase\u00f1a incorrecta",bloqueado:"Bloqueado 1 minuto por intentos fallidos",reto:"Reto caducado, vuelve a pulsar",orden:"Orden no v\u00e1lida",nodisp:"Control no disponible (sin contrase\u00f1a de Wi-Fi)"};
+async function cmd(c){
+ const m=document.getElementById("msg");
+ if(c==="stop"&&!confirm("\u00bfParar el PLC? Todas las salidas se apagan."))return;
+ try{
+  const r=await(await fetch("/reto",{cache:"no-store"})).json();
+  if(!r.ctrl){m.textContent=ERR.nodisp;return}
+  const pw=document.getElementById("pw").value;
+  if(!KEY||KS!==pw+r.sal){
+   if(!pw){m.textContent="Escribe la contrase\u00f1a";return}
+   m.textContent="Calculando clave...";await new Promise(x=>setTimeout(x,30));
+   KEY=pbkdf2(enc(pw),uh(r.sal),10000);KS=pw+r.sal}
+  const t=hmac(KEY,cat(enc("WEB"),uh(r.n),enc(c)));
+  const a=await(await fetch("/mando?c="+c+"&n="+r.n+"&t="+hx(t),{cache:"no-store"})).json();
+  if(a.ok){m.textContent=c==="run"?"PLC en RUN":"PLC en STOP"}else{m.textContent=ERR[a.e]||"Error";if(a.e==="clave")KEY=null}
+  tick();
+ }catch(e){m.textContent="Sin respuesta de la placa"}
 }
 tick();setInterval(tick,1000);
 </script></body></html>
@@ -1854,9 +1899,9 @@ void webSendStatus(WiFiClient &c) {
   webSend(c, "200 OK", "application/json", b, n > 0 ? static_cast<size_t>(n) : 0);
 }
 
-// Lee la primera linea de la peticion ("GET /ruta HTTP/1.1") y descarta las cabeceras.
-bool webReadRequest(WiFiClient &c, char *path, size_t path_n) {
-  char line[96];
+// Lee la primera linea de la peticion ("GET /ruta?consulta HTTP/1.1") y descarta las cabeceras.
+bool webReadRequest(WiFiClient &c, char *path, size_t path_n, char *query, size_t query_n) {
+  char line[224];
   size_t len = 0;
   bool first_done = false;
   uint8_t blank = 0;  // \r\n\r\n: fin de las cabeceras
@@ -1883,8 +1928,142 @@ bool webReadRequest(WiFiClient &c, char *path, size_t path_n) {
   size_t i = 0;
   while (*p && *p != ' ' && *p != '?' && i < path_n - 1) path[i++] = *p++;
   path[i] = '\0';
+  i = 0;
+  if (*p == '?') {
+    ++p;
+    while (*p && *p != ' ' && i < query_n - 1) query[i++] = *p++;
+  }
+  query[i] = '\0';
   return true;
 }
+
+#if defined(STAMPLC_OTA)
+// --- RUN/STOP con contrasena ---
+constexpr uint32_t WEB_NONCE_MS = 30000;  // un reto vale 30 s y una sola vez
+static uint8_t g_web_nonce[16];
+static uint32_t g_web_nonce_ms = 0;
+static bool g_web_nonce_ok = false;
+
+static bool webCtrlAvailable() { return strlen(MBTCP_PWD) >= 8; }
+
+static void webHex(const uint8_t *b, size_t n, char *out) {
+  static const char d[] = "0123456789abcdef";
+  for (size_t i = 0; i < n; ++i) {
+    out[2 * i] = d[b[i] >> 4];
+    out[2 * i + 1] = d[b[i] & 0x0F];
+  }
+  out[2 * n] = '\0';
+}
+
+static int webHexVal(char ch) {
+  if (ch >= '0' && ch <= '9') return ch - '0';
+  if (ch >= 'a' && ch <= 'f') return ch - 'a' + 10;
+  if (ch >= 'A' && ch <= 'F') return ch - 'A' + 10;
+  return -1;
+}
+
+// Exactamente 2*n cifras hexadecimales
+static bool webUnhex(const char *s, uint8_t *out, size_t n) {
+  if (strlen(s) != 2 * n) return false;
+  for (size_t i = 0; i < n; ++i) {
+    const int hi = webHexVal(s[2 * i]), lo = webHexVal(s[2 * i + 1]);
+    if (hi < 0 || lo < 0) return false;
+    out[i] = static_cast<uint8_t>(hi << 4 | lo);
+  }
+  return true;
+}
+
+// Valor de "nombre=" en la consulta (sin decodificar: solo letras y cifras)
+static bool webQueryGet(const char *q, const char *name, char *out, size_t out_n) {
+  const size_t nl = strlen(name);
+  while (*q) {
+    if (strncmp(q, name, nl) == 0 && q[nl] == '=') {
+      q += nl + 1;
+      size_t i = 0;
+      while (*q && *q != '&' && i < out_n - 1) out[i++] = *q++;
+      out[i] = '\0';
+      return true;
+    }
+    while (*q && *q != '&') ++q;
+    if (*q == '&') ++q;
+  }
+  return false;
+}
+
+static void webSendJsonText(WiFiClient &c, const char *json) {
+  webSend(c, "200 OK", "application/json", json, strlen(json));
+}
+
+static void webSendChallenge(WiFiClient &c) {
+  if (!webCtrlAvailable()) {
+    webSendJsonText(c, "{\"ctrl\":0}");
+    return;
+  }
+  otaRandom(g_web_nonce, sizeof(g_web_nonce));
+  g_web_nonce_ms = millis();
+  g_web_nonce_ok = true;
+  char sal[33], n[33], b[96];
+  webHex(g_ota_salt, sizeof(g_ota_salt), sal);
+  webHex(g_web_nonce, sizeof(g_web_nonce), n);
+  snprintf(b, sizeof(b), "{\"ctrl\":1,\"sal\":\"%s\",\"n\":\"%s\"}", sal, n);
+  webSendJsonText(c, b);
+}
+
+static void webSendError(WiFiClient &c, const char *e) {
+  char b[48];
+  snprintf(b, sizeof(b), "{\"ok\":0,\"e\":\"%s\"}", e);
+  webSendJsonText(c, b);
+}
+
+static void webCommand(WiFiClient &c, const char *query) {
+  if (!webCtrlAvailable()) { webSendError(c, "nodisp"); return; }
+  char cmd[8], nhex[40], thex[72];
+  uint8_t nonce[16], tag[32];
+  if (!webQueryGet(query, "c", cmd, sizeof(cmd)) || !webQueryGet(query, "n", nhex, sizeof(nhex)) ||
+      !webQueryGet(query, "t", thex, sizeof(thex)) || !webUnhex(nhex, nonce, sizeof(nonce)) ||
+      !webUnhex(thex, tag, sizeof(tag))) {
+    webSendError(c, "orden");
+    return;
+  }
+  uint8_t desired;
+  if (strcmp(cmd, "run") == 0) desired = PLC_STATE_RUNNING;
+  else if (strcmp(cmd, "stop") == 0) desired = PLC_STATE_STOPPED;
+  else { webSendError(c, "orden"); return; }
+
+  if (g_ota_locked_until && (int32_t)(millis() - g_ota_locked_until) < 0) {
+    webSendError(c, "bloqueado");
+    return;
+  }
+  g_ota_locked_until = 0;
+
+  // El reto se gasta al usarlo, salga bien o mal
+  const bool fresh = g_web_nonce_ok && millis() - g_web_nonce_ms < WEB_NONCE_MS &&
+                     otaEqual(nonce, g_web_nonce, sizeof(nonce));
+  g_web_nonce_ok = false;
+  if (!fresh) { webSendError(c, "reto"); return; }
+
+  if (!g_ota_key_ready) {  // misma clave que el OTA; se calcula una vez
+    otaPbkdf2(MBTCP_PWD, g_ota_salt, sizeof(g_ota_salt), OTA_ITERATIONS, g_ota_key);
+    g_ota_key_ready = true;
+  }
+  OtaHmacKey key;
+  otaHmacKey(key, g_ota_key, sizeof(g_ota_key));
+  uint8_t expect[32];
+  otaHmac(key, (const uint8_t *)"WEB", 3, nonce, sizeof(nonce), (const uint8_t *)cmd, strlen(cmd), expect);
+  if (!otaEqual(expect, tag, sizeof(tag))) {
+    if (++g_ota_fails >= OTA_MAX_FAILS) {  // los fallos cuentan junto con los del OTA
+      g_ota_fails = 0;
+      g_ota_locked_until = millis() + OTA_LOCKOUT_MS;
+      if (!g_ota_locked_until) g_ota_locked_until = 1;
+    }
+    webSendError(c, "clave");
+    return;
+  }
+  g_ota_fails = 0;
+  runtime_request_plc_state(desired);
+  webSendJsonText(c, "{\"ok\":1}");
+}
+#endif
 
 void webTask(void *) {
   static WiFiServer server(WEB_PORT);
@@ -1904,12 +2083,18 @@ void webTask(void *) {
     if (listening) {
       WiFiClient client = server.accept();
       if (client) {
-        char path[32];
-        if (webReadRequest(client, path, sizeof(path))) {
+        char path[32], query[192];
+        if (webReadRequest(client, path, sizeof(path), query, sizeof(query))) {
           if (strcmp(path, "/") == 0) {
             webSend(client, "200 OK", "text/html; charset=utf-8", WEB_PAGE, sizeof(WEB_PAGE) - 1);
           } else if (strcmp(path, "/estado.json") == 0) {
             webSendStatus(client);
+#if defined(STAMPLC_OTA)
+          } else if (strcmp(path, "/reto") == 0) {
+            webSendChallenge(client);
+          } else if (strcmp(path, "/mando") == 0) {
+            webCommand(client, query);
+#endif
           } else {
             webSend(client, "404 Not Found", "text/plain", "No encontrado", 13);
           }

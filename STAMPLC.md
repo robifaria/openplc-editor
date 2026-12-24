@@ -30,7 +30,7 @@ This fork of [OpenPLC Editor](https://github.com/Autonomy-Logic/openplc-editor) 
 | DS18B20 temperature probe (1-Wire) on PORT.C, powered at 3.3 V by a regulator (no GPIO drives it by default) | ✅ tested |
 | RUN / STOP from the editor (Start/Stop PLC) or over Modbus, shown on the display | ✅ tested |
 | Secure program upload over Wi-Fi (OTA), only in STOP | ✅ tested |
-| Status page in the browser (read-only, over Wi-Fi) | ✅ tested |
+| Status page in the browser over Wi-Fi, with RUN/STOP protected by password | ✅ tested |
 | Unit ToF distance sensor (VL53L0X) on PORT.A, detected automatically, hot-pluggable | ✅ tested |
 | Display bottom line selectable from the program or Modbus (`%QW2`) | ✅ tested |
 | Unit ENV-III (temperature, humidity, pressure) on PORT.A, detected automatically, hot-pluggable, together with the Unit ToF | ✅ tested |
@@ -487,10 +487,21 @@ STOP or OTA), the inputs, relays and buttons, the board temperature, supply volt
 IO socket current, the RTC time, the IP and Wi-Fi signal, the time since start-up, and the
 DS18B20, Unit ToF and Unit ENV-III readings. It refreshes every second.
 
-The page is **read-only**: it changes nothing in the PLC. Anyone who reaches port 80 can see
-it, as anyone who reaches port 502 can read Modbus, which is one more reason to keep the
-StamPLC on an isolated network. The browser shows "not secure" because the page is plain
-HTTP; there is no password to protect, since nothing can be changed.
+Anyone who reaches port 80 can **see** the page, as anyone who reaches port 502 can read
+Modbus, which is one more reason to keep the StamPLC on an isolated network.
+
+**RUN / STOP.** The *Control* box at the bottom puts the PLC in RUN or STOP, like the
+editor's Start/Stop PLC (STOP switches off every output and asks for confirmation). It
+needs the project's Wi-Fi password, the same as the OTA upload, and only exists when OTA
+is in the firmware (a Wi-Fi password of 8 characters or more). The password **never
+travels**: the page asks the board for a one-time challenge (valid once, for 30 s), signs
+it together with the command using a key derived from the password in the browser (the
+same PBKDF2 key as the OTA), and sends only the signature. A captured signature is
+useless: its challenge is spent, and a STOP signature does not work as a RUN. Wrong
+passwords count together with the OTA's: three in a row lock both for a minute. The
+browser still shows "not secure" because the page is plain HTTP; browsers do not let a
+plain HTTP page use their own cryptography, so the page carries its own SHA-256, HMAC and
+PBKDF2.
 
 The data comes from `http://IP/estado.json`, which other programs can read too:
 
@@ -713,7 +724,7 @@ the SPI bus (CS G10, kept high). The backlight is P7 of the PI4IOE5V6408 (active
 | File | Purpose |
 |---|---|
 | `src/backend/shared/firmware/hals.json` | Board entry `M5Stack StamPLC` (core `esp32:esp32`, FQBN options `CDCOnBoot=cdc`, `USBMode=hwcdc`, `FlashSize=8M`, `PartitionScheme=default_8MB`); UARTs `Serial` and `Serial1`, RS485 enable pin `Serial1: 46`; network interfaces `Wi-Fi` and `Ethernet`; time zone `STAMPLC_TZ`; automatic Ethernet `MBTCP_WIFI_ETH_AUTO` |
-| `resources/sources/hal/stamplc.cpp` | Hardware layer over I2C: AW9523B (inputs, relays), PI4IOE5V6408 (buttons, RGB LED), LM75B and INA226 (sensors), RX8130CE (RTC and backup charging, NTP sync over Wi-Fi or the W5500), DS18B20 on PORT.C, Unit ToF (VL53L0X) and Unit ENV-III (SHT30, QMP6988) on PORT.A detected automatically, ST7789V2 status display (M5GFX) with the RUN/STOP state and a selectable bottom line; secure OTA over Wi-Fi (own protocol: challenge-response, encrypted transfer, SHA-256 check; only in STOP); read-only status page in the browser over Wi-Fi (HTTP port 80, `/` and `/estado.json`); RS485 pins of `Serial1`; W5500 on the StamPLC-Bus (chip select, link state; with Ethernet the display image is sent from the PLC task so it never meets the W5500 on the bus) |
+| `resources/sources/hal/stamplc.cpp` | Hardware layer over I2C: AW9523B (inputs, relays), PI4IOE5V6408 (buttons, RGB LED), LM75B and INA226 (sensors), RX8130CE (RTC and backup charging, NTP sync over Wi-Fi or the W5500), DS18B20 on PORT.C, Unit ToF (VL53L0X) and Unit ENV-III (SHT30, QMP6988) on PORT.A detected automatically, ST7789V2 status display (M5GFX) with the RUN/STOP state and a selectable bottom line; secure OTA over Wi-Fi (own protocol: challenge-response, encrypted transfer, SHA-256 check; only in STOP); status page in the browser over Wi-Fi (HTTP port 80, `/` and `/estado.json`; RUN/STOP with the Wi-Fi password through `/reto` and `/mando`); RS485 pins of `Serial1`; W5500 on the StamPLC-Bus (chip select, link state; with Ethernet the display image is sent from the PLC task so it never meets the W5500 on the bus) |
 | `src/backend/shared/packages/arduino-dependencies.ts` | Adds `M5GFX@0.3.1` and `VL53L0X@1.3.1` to the libraries the editor installs at startup |
 | `resources/sources/Baremetal/modbus_tcp.h` | Board option `MBTCP_WIFI_ETH_AUTO`: builds Wi-Fi and the WIZnet Ethernet library together (generic boards only) |
 | `resources/sources/Baremetal/modbus_tcp.cpp` | With `MBTCP_WIFI_ETH_AUTO`: at start-up use the SPI Ethernet module if it has a cable, otherwise Wi-Fi; the Modbus TCP server listens on the one chosen. Fix for any ESP32 board with an SPI Ethernet module: with no MAC in the project, use one derived from the chip's factory MAC instead of an invalid one (with which DHCP never answers) |
