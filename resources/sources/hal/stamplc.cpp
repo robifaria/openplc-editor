@@ -107,7 +107,9 @@ volatile int8_t g_ota_pct = -1;      // -1 sin subida; 0..100 durante la subida
 #define STAMPLC_NTP_SERVER2 "time.google.com"
 #endif
 
-// Sonda DS18B20 en el PORT.C: datos G5, alimentacion G4 (3,3 V)
+// Sonda DS18B20 en el PORT.C: datos G5, alimentacion G4 (3,3 V).
+// STAMPLC_1WIRE_PWR_PIN -1: la sonda tiene su propia alimentacion de 3,3 V y no se
+// activa ningun pin (masa comun con la StamPLC).
 #ifndef STAMPLC_1WIRE_PIN
 #define STAMPLC_1WIRE_PIN 5
 #endif
@@ -662,9 +664,11 @@ uint32_t g_ds_last_ms = 0;
 
 void ds18b20Init() {
   if (!g_ds_enabled) return;
+#if STAMPLC_1WIRE_PWR_PIN >= 0
   pinMode(STAMPLC_1WIRE_PWR_PIN, OUTPUT);
   digitalWrite(STAMPLC_1WIRE_PWR_PIN, HIGH);
   delay(5);
+#endif
   g_ow.begin(STAMPLC_1WIRE_PIN);
 }
 

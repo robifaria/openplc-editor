@@ -133,24 +133,30 @@ by the analog outputs), hence 38, 39 and 43. Next free: `%IX2.1`, `%IW11`, `%QW3
 
 `STAMPLC_TZ` (POSIX time zone), `MBTCP_WIFI_ETH_AUTO` (Ethernet if the W5500 has a cable),
 `STAMPLC_NTP_SERVER1` / `STAMPLC_NTP_SERVER2` (after the gateway; default `pool.ntp.org`,
-`time.google.com`), `STAMPLC_1WIRE_PIN` (5) / `STAMPLC_1WIRE_PWR_PIN` (4),
+`time.google.com`), `STAMPLC_1WIRE_PIN` (5) / `STAMPLC_1WIRE_PWR_PIN` (4; `-1` = the
+probe has its own 3.3 V supply, no pin is driven),
 `STAMPLC_NO_DISPLAY`, `STAMPLC_NO_OTA`, `STAMPLC_NO_TOF`, `STAMPLC_NO_ENV3`.
 
 ## Pending
 
-- DS18B20: document the configurable 1-Wire pins and an external-power option.
 - Web page on the board to upload firmware and set the network (same crypto as the script).
 - Modbus master over RS485, CAN, microSD.
 
 ## Last state
 
-Last module: fixed IP over Wi-Fi, tested on the board (QModbus and an OTA upload at the
+Last module: DS18B20 with its own supply. `STAMPLC_1WIRE_PWR_PIN -1` skips driving the
+power pin (`#if` in `ds18b20Init()`). Tested on the board: with `-1` and the probe still
+on G4 it stops answering (`%IX1.6` = 0, so G4 is not driven); with VDD on an external
+3.3 V supply and common ground it reads again (`%IX1.6` = 1, `%IW6` = 198). The pins are
+documented in `STAMPLC.md` (DS18B20 section).
+
+Before that: fixed IP over Wi-Fi, tested on the board (QModbus and an OTA upload at the
 fixed address). The StamPLC defines no `BOARD_ESP32`, so `modbus_tcp.cpp` takes the
 generic branch and calls `WiFi.config(ip, dns, gateway, subnet)` in the Arduino order; the
 ESP32 core (3.3.10, `WiFiSTAClass::config`) sees a subnet whose first byte is not 255 and
 puts the arguments back in its own order. `set_network.py` sets the four values.
 
-Previous module: optional sensor rows found by pin number, build check for the basic rows,
+Before that: optional sensor rows found by pin number, build check for the basic rows,
 `list_io.py` and aliases in the docs (see `git log`). Tested on the board: all rows; DS18B20
 rows removed (ToF and ENV-III followed their rows, read over Modbus); a basic row removed (the
 build stops with the `StamPLC pin mapping` error); program variables bound to aliases (same

@@ -27,7 +27,7 @@ This fork of [OpenPLC Editor](https://github.com/Autonomy-Logic/openplc-editor) 
 | Modbus RTU server over RS485 (PWR-485), together with Modbus TCP | ✅ tested |
 | Modbus TCP over Ethernet with a W5500 module on the StamPLC-Bus | ✅ tested |
 | Automatic choice at start-up: Ethernet if the W5500 has a cable, otherwise Wi-Fi | ✅ tested |
-| DS18B20 temperature probe (1-Wire) on PORT.C | ✅ tested |
+| DS18B20 temperature probe (1-Wire) on PORT.C, powered from G4 or from an external 3.3 V supply | ✅ tested |
 | RUN / STOP from the editor (Start/Stop PLC) or over Modbus, shown on the display | ✅ tested |
 | Secure program upload over Wi-Fi (OTA), only in STOP | ✅ tested |
 | Unit ToF distance sensor (VL53L0X) on PORT.A, detected automatically, hot-pluggable | ✅ tested |
@@ -396,6 +396,27 @@ G5 are not touched, so PORT.C stays free for other uses. Only one probe is read 
 second without stopping the PLC scan; if it stops answering, `%IX1.6` goes to 0 and the
 HAL looks for it again every 5 s. The `OneWire` and `DallasTemperature` libraries are
 installed by the editor.
+
+**Other pins and external power.** Two entries in the board's `define` list in `hals.json`
+change the pins (restart the editor afterwards):
+
+| Define | Default | Meaning |
+|---|---|---|
+| `STAMPLC_1WIRE_PIN` | `5` (G5) | GPIO of the data wire (DQ) |
+| `STAMPLC_1WIRE_PWR_PIN` | `4` (G4) | GPIO driven high to power the probe; `-1` = the probe has its own supply and no pin is driven |
+
+For example, for a probe with its own supply:
+
+```json
+"STAMPLC_1WIRE_PWR_PIN -1"
+```
+
+With `-1`, G4 is left free. Wire the probe's VDD to a **3.3 V** supply (not 5 V: the
+pull-up would put 5 V on the data pin), join the supply's ground to the StamPLC's GND (the
+black wire of PORT.C or a GND pin of the StamPLC-Bus, not the RJ45 shield), keep DQ on
+the data pin and leave the white wire unconnected. Tested: the default pins, and `-1` with
+an external 3.3 V supply. Other GPIOs for the data wire are not tested yet; use one that
+is free and not a strapping pin.
 
 ## Unit ToF distance sensor
 
