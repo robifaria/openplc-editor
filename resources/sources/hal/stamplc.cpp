@@ -1731,7 +1731,10 @@ void otaStartTask() {
 // http://IP/ muestra el estado de la placa y se refresca sola con /estado.json. Con OTA
 // activo (hay contrasena de Wi-Fi), tambien RUN/STOP y poner en hora con contrasena: /reto da
 // un nonce y /mando?c=run|stop|hora[&v=VALOR]&n=NONCE&t=HMAC(K, "WEB" | nonce | orden), con
-// orden = c, o c:v si hay valor, y la misma clave K que el OTA.
+// orden = c, o c:v si hay valor, y la misma clave K que el OTA. Subir el programa (en STOP):
+// /fwinicio?s=TAMANO&h=SHA256&n=NONCE&t=HMAC(K, "WEB" | nonce | "fw:TAMANO:SHA256") abre la
+// sesion y despues POST /firmware lleva el programa cifrado como el OTA (flujo HMAC(Ke, n BE32)
+// con Ke = HMAC(K, "WENC" | nonce)); se comprueba el SHA-256 firmado antes de aceptarlo.
 // La contrasena no viaja y cada nonce vale una vez y 30 s. Servidor HTTP minimo propio en el
 // nucleo 0 (como el OTA), solo por Wi-Fi (no sobre el W5500). STAMPLC_NO_WEB la quita.
 #if defined(STAMPLC_WEB)
@@ -1790,7 +1793,10 @@ input{flex:1;min-width:150px;padding:8px;border-radius:6px;border:1px solid #555
 <input id="pw" type="password" placeholder="Contrase&ntilde;a del Wi-Fi" autocomplete="current-password">
 <button class="b RUN" onclick="cmd('run')">RUN</button><button class="b STOP" onclick="cmd('stop')">STOP</button>
 <button class="b HORA" onclick="cmd('hora')">Poner en hora</button>
-</div><p id="msg" class="off"></p></section>
+</div>
+<div class="row" style="margin-top:10px"><input id="fw" type="file" accept=".bin">
+<button class="b HORA" onclick="fwup()">Subir programa</button></div>
+<p id="msg" class="off"></p></section>
 </main>
 <script>
 const D=["","lun","mar","mi&eacute;","jue","vie","s&aacute;b","dom"];
@@ -1828,7 +1834,7 @@ function hmac(k,m){if(k.length>64)k=sha(k);const b=new Uint8Array(64);b.set(k);c
 function pbkdf2(p,s,n){let u=hmac(p,cat(s,new Uint8Array([0,0,0,1])));const r=u.slice();for(let i=1;i<n;i++){u=hmac(p,u);for(let j=0;j<32;j++)r[j]^=u[j]}return r}
 const enc=t=>new TextEncoder().encode(t),hx=b=>Array.from(b,x=>x.toString(16).padStart(2,"0")).join(""),uh=t=>new Uint8Array(t.match(/../g).map(x=>parseInt(x,16)));
 let KEY=null,KS="";
-const ERR={clave:"Contrase\u00f1a incorrecta",bloqueado:"Bloqueado 1 minuto por intentos fallidos",reto:"Reto caducado, vuelve a pulsar",orden:"Orden no v\u00e1lida",nodisp:"Control no disponible (sin contrase\u00f1a de Wi-Fi)"};
+const ERR={run:"Pon el PLC en STOP antes de subir el programa",ocupado:"Ya hay una subida en marcha",tamano:"El archivo no cabe o no es v\u00e1lido",sesion:"Sesi\u00f3n de subida caducada, repite",hash:"El programa lleg\u00f3 da\u00f1ado: no se ha cambiado nada",flash:"Error al grabar: no se ha cambiado nada",tiempo:"La subida se cort\u00f3: no se ha cambiado nada",clave:"Contrase\u00f1a incorrecta",bloqueado:"Bloqueado 1 minuto por intentos fallidos",reto:"Reto caducado, vuelve a pulsar",orden:"Orden no v\u00e1lida",nodisp:"Control no disponible (sin contrase\u00f1a de Wi-Fi)"};
 async function cmd(c){
  const m=document.getElementById("msg");
  if(c==="stop"&&!confirm("\u00bfParar el PLC? Todas las salidas se apagan."))return;
@@ -1847,6 +1853,37 @@ async function cmd(c){
   if(a.ok){m.textContent=c==="run"?"PLC en RUN":c==="stop"?"PLC en STOP":"Hora puesta: "+new Date().toLocaleTimeString("es-ES",{hour:"2-digit",minute:"2-digit"})}else{m.textContent=ERR[a.e]||"Error";if(a.e==="clave")KEY=null}
   tick();
  }catch(e){m.textContent="Sin respuesta de la placa"}
+}
+function be32(n){return new Uint8Array([n>>>24,n>>>16&255,n>>>8&255,n&255])}
+async function key(r){
+ const pw=document.getElementById("pw").value;
+ if(!KEY||KS!==pw+r.sal){
+  if(!pw)throw "nopw";
+  document.getElementById("msg").textContent="Calculando clave...";await new Promise(x=>setTimeout(x,30));
+  KEY=pbkdf2(enc(pw),uh(r.sal),10000);KS=pw+r.sal}
+ return KEY}
+async function fwup(){
+ const m=document.getElementById("msg"),f=document.getElementById("fw").files[0];
+ if(!f){m.textContent="Elige el archivo .bin";return}
+ if(!confirm("\u00bfSubir "+f.name+" ("+f.size+" bytes)? El PLC debe estar en STOP; al terminar se reinicia con el programa nuevo."))return;
+ try{
+  m.textContent="Leyendo el archivo...";await new Promise(x=>setTimeout(x,30));
+  const fwb=new Uint8Array(await f.arrayBuffer()),h=hx(sha(fwb));
+  const r=await(await fetch("/reto",{cache:"no-store"})).json();
+  if(!r.ctrl){m.textContent=ERR.nodisp;return}
+  const K=await key(r);
+  m.textContent="Cifrando...";await new Promise(x=>setTimeout(x,30));
+  const ke=hmac(K,cat(enc("WENC"),uh(r.n))),e=new Uint8Array(fwb.length);
+  for(let o=0,n=0;o<fwb.length;o+=32,n++){const st=hmac(ke,be32(n));for(let j=0;j<32&&o+j<fwb.length;j++)e[o+j]=fwb[o+j]^st[j]}
+  const o="fw:"+fwb.length+":"+h,t=hmac(K,cat(enc("WEB"),uh(r.n),enc(o)));
+  const a=await(await fetch("/fwinicio?s="+fwb.length+"&h="+h+"&n="+r.n+"&t="+hx(t),{cache:"no-store"})).json();
+  if(!a.ok){m.textContent=ERR[a.e]||"Error";if(a.e==="clave")KEY=null;return}
+  await new Promise((ok,ko)=>{const x=new XMLHttpRequest();x.open("POST","/firmware");
+   x.setRequestHeader("Content-Type","application/octet-stream");
+   x.upload.onprogress=ev=>{if(ev.lengthComputable)m.textContent="Subiendo: "+Math.floor(ev.loaded*100/ev.total)+" %"};
+   x.onload=()=>{try{const j=JSON.parse(x.responseText);if(j.ok){m.textContent="Programa subido. La placa se reinicia...";ok()}else{m.textContent=ERR[j.e]||"Error";ko()}}catch(_){m.textContent="Respuesta inesperada";ko()}};
+   x.onerror=()=>{m.textContent="Se cort\u00f3 la conexi\u00f3n durante la subida";ko()};x.send(e)});
+ }catch(err){m.textContent=err==="nopw"?"Escribe la contrase\u00f1a":"Sin respuesta de la placa"}
 }
 tick();setInterval(tick,1000);
 </script></body></html>
@@ -1905,8 +1942,9 @@ void webSendStatus(WiFiClient &c) {
 }
 
 // Lee la primera linea de la peticion ("GET /ruta?consulta HTTP/1.1") y descarta las cabeceras.
-bool webReadRequest(WiFiClient &c, char *path, size_t path_n, char *query, size_t query_n) {
-  char line[224];
+bool webReadRequest(WiFiClient &c, char *path, size_t path_n, char *query, size_t query_n,
+                    bool &post) {
+  char line[288];
   size_t len = 0;
   bool first_done = false;
   uint8_t blank = 0;  // \r\n\r\n: fin de las cabeceras
@@ -1928,8 +1966,11 @@ bool webReadRequest(WiFiClient &c, char *path, size_t path_n, char *query, size_
     blank = (ch == '\r' || ch == '\n') ? blank + 1 : 0;
     if (first_done && blank >= 4) break;
   }
-  if (!first_done || strncmp(line, "GET ", 4) != 0) return false;
-  const char *p = line + 4;
+  if (!first_done) return false;
+  const char *p;
+  if (strncmp(line, "GET ", 4) == 0) { post = false; p = line + 4; }
+  else if (strncmp(line, "POST ", 5) == 0) { post = true; p = line + 5; }  // el cuerpo queda por leer
+  else return false;
   size_t i = 0;
   while (*p && *p != ' ' && *p != '?' && i < path_n - 1) path[i++] = *p++;
   path[i] = '\0';
@@ -2104,6 +2145,135 @@ static void webCommand(WiFiClient &c, const char *query) {
   else runtime_request_plc_state(what == CMD_RUN ? PLC_STATE_RUNNING : PLC_STATE_STOPPED);
   webSendJsonText(c, "{\"ok\":1}");
 }
+
+// --- Subir el programa desde el navegador (solo en STOP) ---
+constexpr uint32_t WEB_FW_START_MS = 30000;  // tras /fwinicio, el POST debe empezar en 30 s
+static bool g_fw_active = false;
+static uint32_t g_fw_size = 0;
+static uint32_t g_fw_started_ms = 0;
+static uint8_t g_fw_sha[32];
+static OtaHmacKey g_fw_kenc;
+
+// Abre la sesion: comprueba la firma y el estado y reserva la particion
+static void webFwStart(WiFiClient &c, const char *query) {
+  if (!webCtrlAvailable()) { webSendError(c, "nodisp"); return; }
+  char shex[12], hhex[72], nhex[40], thex[72];
+  uint8_t nonce[16], tag[32];
+  if (!webQueryGet(query, "s", shex, sizeof(shex)) || !webQueryGet(query, "h", hhex, sizeof(hhex)) ||
+      !webQueryGet(query, "n", nhex, sizeof(nhex)) || !webQueryGet(query, "t", thex, sizeof(thex)) ||
+      !webUnhex(nhex, nonce, sizeof(nonce)) || !webUnhex(thex, tag, sizeof(tag)) ||
+      !webUnhex(hhex, g_fw_sha, sizeof(g_fw_sha))) {
+    webSendError(c, "orden");
+    return;
+  }
+  const size_t sl = strlen(shex);
+  if (sl == 0 || sl > 8) { webSendError(c, "orden"); return; }
+  for (size_t i = 0; i < sl; ++i) {
+    if (shex[i] < '0' || shex[i] > '9') { webSendError(c, "orden"); return; }
+  }
+  const uint32_t size = static_cast<uint32_t>(strtoul(shex, nullptr, 10));
+
+  if (g_ota_locked_until && (int32_t)(millis() - g_ota_locked_until) < 0) {
+    webSendError(c, "bloqueado");
+    return;
+  }
+  g_ota_locked_until = 0;
+  const bool fresh = g_web_nonce_ok && millis() - g_web_nonce_ms < WEB_NONCE_MS &&
+                     otaEqual(nonce, g_web_nonce, sizeof(nonce));
+  g_web_nonce_ok = false;
+  if (!fresh) { webSendError(c, "reto"); return; }
+
+  if (!g_ota_key_ready) {
+    otaPbkdf2(MBTCP_PWD, g_ota_salt, sizeof(g_ota_salt), OTA_ITERATIONS, g_ota_key);
+    g_ota_key_ready = true;
+  }
+  OtaHmacKey key;
+  otaHmacKey(key, g_ota_key, sizeof(g_ota_key));
+  char signed_cmd[88];  // "fw:" + tamano + ":" + sha en hexadecimal, como lo firma la pagina
+  char sha_lower[65];
+  webHex(g_fw_sha, sizeof(g_fw_sha), sha_lower);
+  snprintf(signed_cmd, sizeof(signed_cmd), "fw:%lu:%s", static_cast<unsigned long>(size), sha_lower);
+  uint8_t expect[32];
+  otaHmac(key, (const uint8_t *)"WEB", 3, nonce, sizeof(nonce), (const uint8_t *)signed_cmd,
+          strlen(signed_cmd), expect);
+  if (!otaEqual(expect, tag, sizeof(tag))) {
+    if (++g_ota_fails >= OTA_MAX_FAILS) {
+      g_ota_fails = 0;
+      g_ota_locked_until = millis() + OTA_LOCKOUT_MS;
+      if (!g_ota_locked_until) g_ota_locked_until = 1;
+    }
+    webSendError(c, "clave");
+    return;
+  }
+  g_ota_fails = 0;
+
+  if (!otaPlcStopped()) { webSendError(c, "run"); return; }
+  if (g_ota_pct >= 0) { webSendError(c, "ocupado"); return; }
+  if (g_fw_active) { Update.abort(); g_fw_active = false; }  // sesion anterior sin terminar
+  if (size == 0 || !Update.begin(size, U_FLASH)) { webSendError(c, "tamano"); return; }
+
+  uint8_t ke[32];
+  otaHmac(key, (const uint8_t *)"WENC", 4, nonce, sizeof(nonce), nullptr, 0, ke);
+  otaHmacKey(g_fw_kenc, ke, sizeof(ke));
+  g_fw_size = size;
+  g_fw_started_ms = millis();
+  g_fw_active = true;
+  webSendJsonText(c, "{\"ok\":1}");
+}
+
+// Una sesion abierta y sin POST caduca: se libera la particion
+static void webFwExpire() {
+  if (g_fw_active && millis() - g_fw_started_ms > WEB_FW_START_MS) {
+    Update.abort();
+    g_fw_active = false;
+  }
+}
+
+// POST /firmware: el cuerpo es el programa cifrado, exactamente g_fw_size bytes
+static void webFwData(WiFiClient &c) {
+  webFwExpire();
+  if (!g_fw_active) { webSendError(c, "sesion"); return; }
+  g_fw_active = false;
+  if (!otaPlcStopped()) { Update.abort(); webSendError(c, "run"); return; }
+  OtaSha256 sha;
+  otaShaInit(sha);
+  static uint8_t buf[1024];  // multiplo de 32: cada bloque de flujo cae entero en un trozo
+  uint8_t stream[32];
+  uint32_t done = 0, counter = 0;
+  const char *err = nullptr;
+  g_ota_pct = 0;
+  while (done < g_fw_size) {
+    const size_t n = (g_fw_size - done) < sizeof(buf) ? (g_fw_size - done) : sizeof(buf);
+    if (!otaRead(c, buf, n)) { err = "tiempo"; break; }
+    for (size_t i = 0; i < n; i += 32) {
+      uint8_t cb[4];
+      otaPutBe32(cb, counter++);
+      otaHmac(g_fw_kenc, cb, 4, nullptr, 0, nullptr, 0, stream);
+      const size_t m = (n - i) < 32 ? (n - i) : 32;
+      for (size_t j = 0; j < m; ++j) buf[i + j] ^= stream[j];
+    }
+    otaShaAdd(sha, buf, n);
+    if (Update.write(buf, n) != n) { err = "flash"; break; }
+    done += n;
+    g_ota_pct = (int8_t)((uint64_t)done * 100 / g_fw_size);
+  }
+  if (!err) {
+    uint8_t got[32];
+    otaShaEnd(sha, got);
+    if (!otaEqual(got, g_fw_sha, 32)) err = "hash";
+    else if (!Update.end(false)) err = "flash";  // tambien valida la imagen
+  }
+  if (err) {
+    Update.abort();
+    g_ota_pct = -1;
+    webSendError(c, err);
+    return;
+  }
+  webSendJsonText(c, "{\"ok\":1}");
+  c.flush();
+  delay(300);  // que la respuesta llegue al navegador antes del reinicio
+  otaRestart();
+}
 #endif
 
 void webTask(void *) {
@@ -2121,12 +2291,22 @@ void webTask(void *) {
       server.end();
       listening = false;
     }
+#if defined(STAMPLC_OTA)
+    webFwExpire();
+#endif
     if (listening) {
       WiFiClient client = server.accept();
       if (client) {
-        char path[32], query[192];
-        if (webReadRequest(client, path, sizeof(path), query, sizeof(query))) {
-          if (strcmp(path, "/") == 0) {
+        char path[32], query[256];
+        bool post = false;
+        if (webReadRequest(client, path, sizeof(path), query, sizeof(query), post)) {
+          if (post) {
+#if defined(STAMPLC_OTA)
+            if (strcmp(path, "/firmware") == 0) webFwData(client);
+            else
+#endif
+              webSend(client, "404 Not Found", "text/plain", "No encontrado", 13);
+          } else if (strcmp(path, "/") == 0) {
             webSend(client, "200 OK", "text/html; charset=utf-8", WEB_PAGE, sizeof(WEB_PAGE) - 1);
           } else if (strcmp(path, "/estado.json") == 0) {
             webSendStatus(client);
@@ -2135,6 +2315,8 @@ void webTask(void *) {
             webSendChallenge(client);
           } else if (strcmp(path, "/mando") == 0) {
             webCommand(client, query);
+          } else if (strcmp(path, "/fwinicio") == 0) {
+            webFwStart(client, query);
 #endif
           } else {
             webSend(client, "404 Not Found", "text/plain", "No encontrado", 13);

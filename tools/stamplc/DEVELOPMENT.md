@@ -93,6 +93,11 @@ Firmware size with everything: about 1.11 MB of 3.3 MB (`default_8MB`, two OTA s
   with the OTA key K, where command is `c`, or `c:v` with a value (`hora:` + seconds since
   2000-01-01 local time). The RTC is written by the PLC task (`applyWebRtcSet()` in
   `updateOutputBuffers()`), which owns the I2C bus.
+- **Web program upload:** `GET /fwinicio?s=SIZE&h=SHA256&n=NONCE&t=HMAC(K, "WEB" | nonce |
+  "fw:SIZE:sha256hex")` checks the signature and STOP and calls `Update.begin`; then
+  `POST /firmware` (within 30 s) carries exactly SIZE bytes encrypted like the OTA (stream
+  `HMAC(Ke, n BE32)`, `Ke = HMAC(K, "WENC" | nonce)`); SHA-256 checked before
+  `Update.end`, then restart. The page encrypts in JavaScript (about 1 s for 1.1 MB on a PC).
   Shares the OTA failure counter and lockout. The page's JavaScript SHA-256/HMAC/PBKDF2 must
   give the same results as the HAL's (checked against Python's `hashlib`).
 
@@ -146,14 +151,18 @@ powers the probe; `4` = G4 driven high to power it),
 
 ## Pending
 
-- Web page, next steps: network setup, firmware upload (same crypto
-  as the script; the browser blocks its own crypto on plain HTTP, so it must be in the page).
+- Web page, next step: network setup (stored on the board, with a rescue access point; the
+  Wi-Fi password is also the OTA password).
 - OTA over Ethernet (W5500), with its own password for Ethernet-only projects.
 - Modbus master over RS485, CAN, microSD.
 
 ## Last state
 
-Last module: *Poner en hora* button on the status page (RTC from the browser's local time,
+Last module: program upload from the status page (same protocol ideas as the OTA, over
+HTTP). Tested on the board: uploaded the compiled `Baremetal.ino.bin` from the browser in
+STOP, progress shown, the board restarted with it in RUN.
+
+Before that: *Poner en hora* button on the status page (RTC from the browser's local time,
 signed with the Wi-Fi password). Tested on the board: the RTC set to 2026-01-01 00:00 over
 Modbus came back to the real time with the button.
 

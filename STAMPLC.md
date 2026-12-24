@@ -30,7 +30,7 @@ This fork of [OpenPLC Editor](https://github.com/Autonomy-Logic/openplc-editor) 
 | DS18B20 temperature probe (1-Wire) on PORT.C, powered at 3.3 V by a regulator (no GPIO drives it by default) | ✅ tested |
 | RUN / STOP from the editor (Start/Stop PLC) or over Modbus, shown on the display | ✅ tested |
 | Secure program upload over Wi-Fi (OTA), only in STOP | ✅ tested |
-| Status page in the browser over Wi-Fi, with RUN/STOP and clock setting protected by password | ✅ tested |
+| Status page in the browser over Wi-Fi, with RUN/STOP, clock setting and program upload protected by password | ✅ tested |
 | Unit ToF distance sensor (VL53L0X) on PORT.A, detected automatically, hot-pluggable | ✅ tested |
 | Display bottom line selectable from the program or Modbus (`%QW2`) | ✅ tested |
 | Unit ENV-III (temperature, humidity, pressure) on PORT.A, detected automatically, hot-pluggable, together with the Unit ToF | ✅ tested |
@@ -509,6 +509,15 @@ what is signed, so it cannot be changed on the way. It is meant for boards witho
 when NTP works, it sets the RTC again at the next synchronisation (on connecting and every
 hour). The browser's time zone should match `STAMPLC_TZ`.
 
+**Upload the program.** With the PLC in STOP, choose the compiled `Baremetal.ino.bin`
+(in the project's `build/M5Stack StamPLC/examples/Baremetal/build/esp32.esp32.esp32s3/`)
+and press *Subir programa*. It is the same secure upload as `upload_ota.py`, from any
+computer or phone without Python: the size and SHA-256 of the file are signed with the
+password, the firmware travels encrypted (it contains the Wi-Fi password), and the board
+checks the SHA-256 before accepting it. The page shows the progress and the display shows
+`OTA nn%`; when it is done the board restarts with the new program, in RUN. If anything
+fails (wrong password, PLC in RUN, upload cut, damaged data), the old program stays.
+
 The data comes from `http://IP/estado.json`, which other programs can read too:
 
 ```json
@@ -564,7 +573,9 @@ The upload is received in a separate task on core 0, so the PLC keeps scanning (
 meanwhile. When it is complete and checked, the board restarts with the new program, in
 RUN. If it is interrupted, the old program stays.
 
-The first firmware with OTA has to be uploaded by USB. From then on:
+The first firmware with OTA has to be uploaded by USB. From then on, from the status page
+(*Subir programa*, see [Status page in the browser](#status-page-in-the-browser)) or with
+the script:
 
 1. Compile the project in the editor (no need to upload).
 2. Run the script with the StamPLC's IP (shown on its screen) and the project folder:
@@ -732,7 +743,7 @@ the SPI bus (CS G10, kept high). The backlight is P7 of the PI4IOE5V6408 (active
 | File | Purpose |
 |---|---|
 | `src/backend/shared/firmware/hals.json` | Board entry `M5Stack StamPLC` (core `esp32:esp32`, FQBN options `CDCOnBoot=cdc`, `USBMode=hwcdc`, `FlashSize=8M`, `PartitionScheme=default_8MB`); UARTs `Serial` and `Serial1`, RS485 enable pin `Serial1: 46`; network interfaces `Wi-Fi` and `Ethernet`; time zone `STAMPLC_TZ`; automatic Ethernet `MBTCP_WIFI_ETH_AUTO` |
-| `resources/sources/hal/stamplc.cpp` | Hardware layer over I2C: AW9523B (inputs, relays), PI4IOE5V6408 (buttons, RGB LED), LM75B and INA226 (sensors), RX8130CE (RTC and backup charging, NTP sync over Wi-Fi or the W5500), DS18B20 on PORT.C, Unit ToF (VL53L0X) and Unit ENV-III (SHT30, QMP6988) on PORT.A detected automatically, ST7789V2 status display (M5GFX) with the RUN/STOP state and a selectable bottom line; secure OTA over Wi-Fi (own protocol: challenge-response, encrypted transfer, SHA-256 check; only in STOP); status page in the browser over Wi-Fi (HTTP port 80, `/` and `/estado.json`; RUN/STOP and RTC setting with the Wi-Fi password through `/reto` and `/mando`); RS485 pins of `Serial1`; W5500 on the StamPLC-Bus (chip select, link state; with Ethernet the display image is sent from the PLC task so it never meets the W5500 on the bus) |
+| `resources/sources/hal/stamplc.cpp` | Hardware layer over I2C: AW9523B (inputs, relays), PI4IOE5V6408 (buttons, RGB LED), LM75B and INA226 (sensors), RX8130CE (RTC and backup charging, NTP sync over Wi-Fi or the W5500), DS18B20 on PORT.C, Unit ToF (VL53L0X) and Unit ENV-III (SHT30, QMP6988) on PORT.A detected automatically, ST7789V2 status display (M5GFX) with the RUN/STOP state and a selectable bottom line; secure OTA over Wi-Fi (own protocol: challenge-response, encrypted transfer, SHA-256 check; only in STOP); status page in the browser over Wi-Fi (HTTP port 80, `/` and `/estado.json`; RUN/STOP, RTC setting and program upload with the Wi-Fi password through `/reto`, `/mando`, `/fwinicio` and `POST /firmware`); RS485 pins of `Serial1`; W5500 on the StamPLC-Bus (chip select, link state; with Ethernet the display image is sent from the PLC task so it never meets the W5500 on the bus) |
 | `src/backend/shared/packages/arduino-dependencies.ts` | Adds `M5GFX@0.3.1` and `VL53L0X@1.3.1` to the libraries the editor installs at startup |
 | `resources/sources/Baremetal/modbus_tcp.h` | Board option `MBTCP_WIFI_ETH_AUTO`: builds Wi-Fi and the WIZnet Ethernet library together (generic boards only) |
 | `resources/sources/Baremetal/modbus_tcp.cpp` | With `MBTCP_WIFI_ETH_AUTO`: at start-up use the SPI Ethernet module if it has a cable, otherwise Wi-Fi; the Modbus TCP server listens on the one chosen. Fix for any ESP32 board with an SPI Ethernet module: with no MAC in the project, use one derived from the chip's factory MAC instead of an invalid one (with which DHCP never answers) |
