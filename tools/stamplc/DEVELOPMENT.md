@@ -105,10 +105,21 @@ Firmware size with everything: about 1.11 MB of 3.3 MB (`default_8MB`, two OTA s
   `modbus_tcp.cpp` calls the weak `mbtcp_wifi_begin_override()`; the HAL's version
   (`netCfgBegin()`) takes `new` (erasing it first, so a restart or power cut goes back) or
   `cfg`, drops both when the project hash changes. Any HTTP request confirms `new`
-  (`netCfgConfirm()`); none in 3 min restarts (`netCfgWatch()`). Rescue: A + C held 2 s in
-  `hardwareInit()` (reading the buttons right after enabling their pull-ups read them as
-  pressed and erased the network on every boot: wait 50 ms and require 20 readings).
+  (`netCfgConfirm()`); none in 3 min restarts (`netCfgWatch()`). Power-up buttons in
+  `hardwareInit()` (`netCfgRescueCheck()`): within the first 3 s, A + C (rescue, LED red) or
+  B alone (own access point, LED blue) held 1 s in a row, read every 50 ms; no button in
+  the first 500 ms ends the wait. Reading the buttons once right after enabling their
+  pull-ups read them as pressed and erased the network on every boot; requiring the
+  same reading for 2 s from the first one made B nearly impossible to catch.
   `/mando?c=redproy` erases it from the page. Saving and erasing need STOP.
+- **Own access point:** `apWatch()` in the web task: `WIFI_AP_STA` with
+  `softAP("StamPLC-XXXX", MBTCP_PWD)` when B was held at power-up (read with the A + C
+  rescue, started once the network has started) or after 5 min without STA; switched off 15 min
+  after it started if STA is connected. The web server listens while STA or the AP is up;
+  `netCfgConfirm()` only counts requests whose `client.localIP()` is the STA address. The
+  display shows `AP` and the AP address when STA is down. `/redes` returns
+  `WiFi.scanNetworks()` as JSON; the page shows the networks as buttons (a `<datalist>`
+  does not open its full list on Android).
   Shares the OTA failure counter and lockout. The page's JavaScript SHA-256/HMAC/PBKDF2 must
   give the same results as the HAL's (checked against Python's `hashlib`).
 
@@ -162,14 +173,18 @@ powers the probe; `4` = G4 driven high to power it),
 
 ## Pending
 
-- Web network setup, possible next step: an access point of its own when no network is
-  reachable, to set it up from scratch.
+- Own access point: the automatic start after 5 min without a network and the switch-off
+  after 15 min are not tested on the board yet (B at power-up and the scan are).
 - OTA over Ethernet (W5500), with its own password for Ethernet-only projects.
 - Modbus master over RS485, CAN, microSD.
 
 ## Last state
 
-Last module: Wi-Fi network setup from the status page. Tested on the board: fixed IP changed
+Last module: the board's own Wi-Fi access point and *Buscar redes*. Tested on the board:
+B held at power-up (until the LED turned blue) created `StamPLC-CE70`, the phone joined it and opened
+`http://192.168.4.1/`, and *Buscar redes* listed the nearby 2.4 GHz networks as buttons.
+
+Before that: Wi-Fi network setup from the status page. Tested on the board: fixed IP changed
 to .251 from the page and confirmed by opening it there; .252 saved and not opened went
 back to .251 by itself after 3 minutes; A + C held at power-up went back to the project's
 .250.

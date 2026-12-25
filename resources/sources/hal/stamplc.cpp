@@ -362,6 +362,10 @@ int16_t g_temp_dc = 0;   // decimas de grado C
 uint16_t g_vin_mv = 0;   // mV
 int16_t g_cur_ma = 0;    // mA, salida del conector IO (getIoSocketOutputCurrent en M5StamPLC)
 volatile int16_t g_wifi_rssi = 0;  // dBm de la senal Wi-Fi; 0 = sin conexion
+#if defined(STAMPLC_WEB) && defined(STAMPLC_OTA)
+volatile bool g_ap_active = false;  // Wi-Fi propio de configuracion encendido (192.168.4.1)
+char g_ap_name[24] = "";            // "StamPLC-XXXX"
+#endif
 #if defined(STAMPLC_W5500)
 volatile bool     g_eth_link = false;  // cable conectado
 volatile uint32_t g_eth_ip   = 0;      // IP de Ethernet; 0 = sin IP
@@ -1148,7 +1152,12 @@ void drawStatus(LovyanGFX &g) {
 #endif
   const bool connected = eth ? (eth_cable && eth_ip != 0) : WiFi.status() == WL_CONNECTED;
   const bool wifi_off  = eth ? !eth_cable : WiFi.getMode() == WIFI_MODE_NULL;
-  const char *net_name = eth ? "Eth" : "Wi-Fi";
+#if defined(STAMPLC_WEB) && defined(STAMPLC_OTA)
+  const bool ap        = !eth && g_ap_active;  // Wi-Fi propio encendido
+#else
+  const bool ap        = false;
+#endif
+  const char *net_name = eth ? "Eth" : ((ap && !connected) ? "AP" : "Wi-Fi");
   const char *no_net   = eth ? "Sin cable" : "Sin red";
   const uint16_t dot   = connected ? COL_GREEN : (wifi_off ? COL_GREY : COL_ORANGE);
   g.setTextDatum(lgfx::textdatum_t::middle_right);
@@ -1161,6 +1170,8 @@ void drawStatus(LovyanGFX &g) {
   if (connected) {
     const IPAddress shown = eth ? IPAddress(eth_ip) : WiFi.localIP();
     g.drawString(shown.toString().c_str(), 4, 31);
+  } else if (ap) {  // sin red pero con Wi-Fi propio: su direccion
+    g.drawString(WiFi.softAPIP().toString().c_str(), 4, 31);
   } else {
     g.drawString(wifi_off ? no_net : "Conectando...", 4, 31);
   }
@@ -1739,6 +1750,8 @@ void otaStartTask() {
 // Red Wi-Fi (en STOP): /red guarda en la NVS una red que sustituye a la del proyecto; la nueva
 // contrasena viaja cifrada. Se prueba una vez al reiniciar y solo se queda si en 3 minutos llega
 // una peticion a la pagina por esa red; si no, o si se corta la corriente, vuelve la anterior.
+// Wi-Fi propio "StamPLC-XXXX" (192.168.4.1, clave = la de la placa) para configurar la red desde
+// cero: con B mantenido 2 s al encender, o solo si en 5 minutos no hay conexion a ninguna red.
 // La contrasena no viaja y cada nonce vale una vez y 30 s. Servidor HTTP minimo propio en el
 // nucleo 0 (como el OTA), solo por Wi-Fi (no sobre el W5500). STAMPLC_NO_WEB la quita.
 #if defined(STAMPLC_WEB)
@@ -1778,6 +1791,7 @@ input[type=checkbox]{flex:none;min-width:0;width:auto}
 .grid label{display:flex;flex-direction:column;gap:3px;font-size:13px;color:#aaa}
 .grid label.chk{grid-column:1/-1;flex-direction:row;align-items:center;gap:8px;font-size:15px;color:#eee}
 input:disabled{opacity:.35}
+.grid input:not([type=checkbox]){min-width:0;width:100%;box-sizing:border-box}
 a{color:#64b5f6}
 </style></head><body>
 <header><h1>StamPLC</h1><span id="st" class="st">...</span></header>
@@ -1818,10 +1832,13 @@ a{color:#64b5f6}
 <label>DNS<input id="ndn"></label>
 </div>
 <div class="row" style="margin-top:8px"><button class="b HORA" onclick="netsave()">Guardar red</button>
-<button class="b STOP" onclick="netproj()">Volver a la red del proyecto</button></div>
-<p id="nmsg" class="off"></p>
+<button class="b STOP" onclick="netproj()">Volver a la red del proyecto</button>
+<button class="b" style="background:#555" onclick="scan()">Buscar redes</button></div>
+<p id="nmsg" class="off"></p><div class="row" id="nlist"></div>
 <p class="off">Con el PLC en STOP. La contrase&ntilde;a de la placa (Control) sigue siendo la del Wi-Fi del proyecto.
-Rescate: A y C mantenidos 2 s al encender vuelven a la red del proyecto.</p></section>
+Rescate: A y C pulsados al encender, hasta que el LED se ponga rojo, vuelven a la red del proyecto.
+B pulsado al encender, hasta que el LED se ponga azul (o 5 minutos sin red), crea el Wi-Fi propio
+StamPLC-XXXX: con&eacute;ctate a &eacute;l con la contrase&ntilde;a de la placa y abre http://192.168.4.1/</p></section>
 </main>
 <script>
 let NETF=0;
@@ -1841,7 +1858,7 @@ async function tick(){
   dots("in","in",8,j.in);dots("out","out",4,j.out);dots("btn","btn",3,j.btn,["A","B","C"]);
   set("temp",dec(j.temp,"&deg;C"));set("vin",(j.vin/1000).toFixed(2).replace(".",",")+" V");set("cur",j.cur+" mA");
   set("hora",j.rtc?String(Math.floor(j.hhmm/100)).padStart(2,"0")+":"+String(j.hhmm%100).padStart(2,"0")+" "+(D[j.wday]||""):off("sin hora"));
-  set("net",j.ip+" ("+j.rssi+" dBm)");set("up",up(j.up));
+  set("net",(j.sta===0&&j.ap?"Wi-Fi propio "+j.ap+" \u00b7 ":"")+j.ip+(j.sta===0?"":" ("+j.rssi+" dBm)")+(j.sta&&j.ap?" \u00b7 y Wi-Fi propio "+j.ap:""));set("up",up(j.up));
   if(j.ssid!==undefined){set("netsrc",["Proyecto","Guardada desde la web","En prueba (sin confirmar)"][j.red]||"");
    if(!NETF){NETF=1;const g=x=>document.getElementById(x);g("nssid").value=j.ssid;g("ndhcp").checked=!!j.dhcp;g("nip").value=j.ip;g("ngw").value=j.gw;g("nmk").value=j.mk;g("ndn").value=j.dn;dh()}}
   set("ds",!j.ds.on?off("no activada"):j.ds.ok?dec(j.ds.t,"&deg;C"):off("sin lectura"));
@@ -1947,6 +1964,15 @@ async function netproj(){
   if(a.ok)m.textContent="La placa se reinicia con la red del proyecto.";else{m.textContent=ERR[a.e]||"Error";if(a.e==="clave")KEY=null}
  }catch(e){m.textContent=e==="nopw"?"Escribe la contrase\u00f1a de la placa (en Control)":"Sin respuesta de la placa"}
 }
+async function scan(){
+ const m=document.getElementById("nmsg");m.textContent="Buscando redes (unos segundos)...";
+ try{const l=await(await fetch("/redes",{cache:"no-store"})).json();
+  const d=document.getElementById("nlist");d.innerHTML="";
+  l.forEach(x=>{const b=document.createElement("button");b.className="b";b.style.background="#333";b.style.fontWeight="400";
+   b.textContent=x.s+" ("+x.r+" dBm)";b.onclick=()=>{document.getElementById("nssid").value=x.s;m.textContent="Elegida: "+x.s};d.appendChild(b)});
+  m.textContent=l.length?l.length+" redes: toca una para elegirla":"No se ha encontrado ninguna red"}
+ catch(e){m.textContent="Sin respuesta de la placa"}
+}
 tick();setInterval(tick,1000);
 </script></body></html>
 )HTML";
@@ -1980,6 +2006,12 @@ static uint8_t g_net_mode = 0;     // 0 = red del proyecto, 1 = guardada, 2 = en
 static NetCfg g_net_cur;           // la que se esta usando si g_net_mode > 0
 static uint32_t g_net_t0 = 0;      // inicio de la prueba
 constexpr uint32_t NET_TRY_MS = 180000;  // 3 minutos para confirmar una red nueva
+constexpr uint32_t AP_AUTO_MS = 300000;   // sin conexion 5 minutos: Wi-Fi propio
+constexpr uint32_t AP_KEEP_MS = 900000;   // con la red ya conectada, el Wi-Fi propio dura 15 min
+static bool g_ap_request = false;         // B al encender
+static uint32_t g_ap_t0 = 0;              // cuando se encendio el Wi-Fi propio
+static bool g_sta_lost = false;           // sin conexion a la red
+static uint32_t g_sta_lost_ms = 0;        // desde cuando
 #endif
 
 // Texto JSON entre comillas, sin caracteres de control
@@ -2002,7 +2034,14 @@ void webSendStatus(WiFiClient &c) {
       -1;
 #endif
   const bool run = runtime_get_plc_state() == PLC_STATE_RUNNING;
-  const String ip = WiFi.localIP().toString();
+  const bool sta = WiFi.status() == WL_CONNECTED;
+  bool ap = false;
+  const char *ap_name = "";
+#if defined(STAMPLC_OTA)
+  ap = g_ap_active;
+  if (ap) ap_name = g_ap_name;
+#endif
+  const String ip = (!sta && ap) ? WiFi.softAPIP().toString() : WiFi.localIP().toString();
 #if defined(STAMPLC_TOF)
   const int tof_on = g_tof_present ? 1 : 0, tof_ok = g_tof_ok ? 1 : 0, tof_mm = g_tof_mm;
 #else
@@ -2040,8 +2079,9 @@ void webSendStatus(WiFiClient &c) {
       tof_on, tof_ok, tof_mm, env_on, env_ok, env_t, env_h, env_p);
   if (n > 1 && n < static_cast<int>(sizeof(b))) {  // se anade la red antes de la llave final
     n += snprintf(b + n - 1, sizeof(b) - n + 1,
-                  ",\"red\":%d,\"ssid\":\"%s\",\"dhcp\":%d,\"gw\":\"%s\",\"mk\":\"%s\",\"dn\":\"%s\"}",
-                  red, ssid, dhcp ? 1 : 0, gw.c_str(), mk.c_str(), dn.c_str()) - 1;
+                  ",\"red\":%d,\"ssid\":\"%s\",\"dhcp\":%d,\"gw\":\"%s\",\"mk\":\"%s\",\"dn\":\"%s\","
+                  "\"sta\":%d,\"ap\":\"%s\"}",
+                  red, ssid, dhcp ? 1 : 0, gw.c_str(), mk.c_str(), dn.c_str(), sta ? 1 : 0, ap_name) - 1;
   }
   webSend(c, "200 OK", "application/json", b, n > 0 ? static_cast<size_t>(n) : 0);
 }
@@ -2280,26 +2320,127 @@ static void netCfgWatch() {
   }
 }
 
-// A y C pulsados a la vez (activos en bajo)
-static bool netRescueButtons() {
+// Botones al encender: 0 = ninguno u otra combinacion, 1 = A y C (rescate), 2 = solo B (Wi-Fi
+// propio). pressed: si hay algun boton abajo, sea cual sea la combinacion.
+static uint8_t netBootButtons(bool &pressed) {
   uint8_t raw = 0xFF;
-  if (!i2cReadReg(STAMPLC_PI4IOE_ADDR, PI_REG_INPUT, raw)) return false;
-  return ((raw >> 2) & 0x01) == 0 && (raw & 0x01) == 0;
+  pressed = false;
+  if (!i2cReadReg(STAMPLC_PI4IOE_ADDR, PI_REG_INPUT, raw)) return 0;
+  pressed = (raw & BUTTON_MASK) != BUTTON_MASK;
+  const bool a = ((raw >> 2) & 0x01) == 0, b = ((raw >> 1) & 0x01) == 0, c = (raw & 0x01) == 0;
+  if (a && c && !b) return 1;
+  if (b && !a && !c) return 2;
+  return 0;
 }
 
-// Botones A y C mantenidos 2 s al encender: se borra la red guardada (rescate). Se espera a
-// que los pull-up recien activados suban la linea y se exige la pulsacion en todas las
-// lecturas, para que una lectura temprana a 0 no borre la red sin querer.
+// LED RGB durante el arranque (activo en bajo); despues lo vuelve a mandar el programa
+static void netBootLed(uint8_t on_bits) {
+  const uint8_t next = static_cast<uint8_t>((g_pi_out_cache | LED_MASK) & ~on_bits);
+  if (i2cWriteReg(STAMPLC_PI4IOE_ADDR, PI_REG_OUTPUT, next)) g_pi_out_cache = next;
+}
+
+// Al encender, en los primeros 3 s: A y C mantenidos 1 s seguidos borran la red guardada
+// (rescate, LED rojo); B mantenido 1 s enciende el Wi-Fi propio (LED azul). Basta con que la
+// pulsacion dure 1 s en cualquier momento de la ventana, y se lee cada 50 ms, asi que una
+// lectura temprana a 0 (pull-up recien activados) no dispara nada. Sin ningun boton en los
+// primeros 500 ms no se espera mas.
 static void netCfgRescueCheck() {
   if (!g_pi4ioe_ok) return;
-  delay(50);
-  if (!netRescueButtons()) return;
-  for (int i = 0; i < 20; ++i) {  // 20 x 100 ms
-    delay(100);
-    if (!netRescueButtons()) return;
+  const uint32_t t0 = millis();
+  uint8_t held = 0;
+  uint32_t since = t0;
+  bool any = false, done = false;
+  while (millis() - t0 < 3000) {
+    delay(50);
+    bool pressed = false;
+    const uint8_t now = netBootButtons(pressed);
+    if (pressed) any = true;
+    if (now != held) {
+      held = now;
+      since = millis();
+    } else if (held != 0 && millis() - since >= 1000) {
+      done = true;
+      break;
+    }
+    if (!any && millis() - t0 > 500) return;
   }
-  netCfgClearAll();
-  Serial.println("[HAL:StamPLC] A + C al encender: red guardada borrada, se usa la del proyecto");
+  if (!done) return;
+  if (held == 1) {
+    netCfgClearAll();
+    netBootLed(1U << LED_R_BIT);
+    Serial.println("[HAL:StamPLC] A + C al encender: red guardada borrada, se usa la del proyecto");
+  } else {
+    g_ap_request = true;
+    netBootLed(1U << LED_B_BIT);
+    Serial.println("[HAL:StamPLC] B al encender: se enciende el Wi-Fi propio");
+  }
+  delay(1500);  // el LED encendido: ya se puede soltar
+  netBootLed(0);
+}
+
+// Wi-Fi propio, ademas de seguir intentando la red (AP + STA)
+static void apStart(const char *why) {
+  if (g_ap_active) return;
+  uint8_t mac[6] = {0};
+  WiFi.macAddress(mac);
+  snprintf(g_ap_name, sizeof(g_ap_name), "StamPLC-%02X%02X", mac[4], mac[5]);
+  WiFi.mode(WIFI_AP_STA);
+  if (!WiFi.softAP(g_ap_name, MBTCP_PWD)) {
+    Serial.println("[HAL:StamPLC] No se pudo encender el Wi-Fi propio");
+    return;
+  }
+  g_ap_active = true;
+  g_ap_t0 = millis();
+  Serial.printf("[HAL:StamPLC] Wi-Fi propio %s (%s): http://%s/\n", g_ap_name, why,
+                WiFi.softAPIP().toString().c_str());
+}
+
+static void apStop() {
+  if (!g_ap_active) return;
+  WiFi.softAPdisconnect(false);
+  WiFi.mode(WIFI_STA);
+  g_ap_active = false;
+  Serial.println("[HAL:StamPLC] Wi-Fi propio apagado (la red ya esta conectada)");
+}
+
+// En la tarea web: encender por B o tras 5 min sin red; apagar cuando la red lleva conectada
+// y el Wi-Fi propio ha durado 15 minutos
+static void apWatch() {
+  const bool sta = WiFi.status() == WL_CONNECTED;
+  if (sta) {
+    g_sta_lost = false;
+  } else if (!g_sta_lost) {
+    g_sta_lost = true;
+    g_sta_lost_ms = millis();
+  }
+  if (!g_ap_active) {
+    if (g_ap_request && millis() > 5000) {  // B al encender, una vez arrancada la red
+      g_ap_request = false;
+      apStart("boton B");
+    } else if (g_sta_lost && millis() - g_sta_lost_ms > AP_AUTO_MS) {
+      apStart("sin red");
+    }
+  } else if (sta && millis() - g_ap_t0 > AP_KEEP_MS) {
+    apStop();
+  }
+}
+
+// Redes Wi-Fi cercanas, para elegir en la pagina (tarda unos segundos)
+static void webSendScan(WiFiClient &c) {
+  const int16_t n = WiFi.scanNetworks();
+  char b[1400];
+  size_t o = 0;
+  o += snprintf(b + o, sizeof(b) - o, "[");
+  for (int16_t i = 0; i < n && o < sizeof(b) - 90; ++i) {
+    char ssid[72];
+    webJsonStr(ssid, sizeof(ssid), WiFi.SSID(i).c_str());
+    if (!ssid[0]) continue;
+    o += snprintf(b + o, sizeof(b) - o, "%s{\"s\":\"%s\",\"r\":%d}", o > 1 ? "," : "", ssid,
+                  static_cast<int>(WiFi.RSSI(i)));
+  }
+  o += snprintf(b + o, sizeof(b) - o, "]");
+  WiFi.scanDelete();
+  webSend(c, "200 OK", "application/json", b, o);
 }
 
 // "a.b.c.d" -> 4 bytes
@@ -2627,7 +2768,13 @@ void webTask(void *) {
   static WiFiServer server(WEB_PORT);
   bool listening = false;
   for (;;) {
+#if defined(STAMPLC_OTA)
+    apWatch();
+#endif
     bool can = WiFi.status() == WL_CONNECTED;
+#if defined(STAMPLC_OTA)
+    if (g_ap_active) can = true;
+#endif
 #if defined(STAMPLC_W5500)
     if (netIsEthernet()) can = false;
 #endif
@@ -2649,7 +2796,8 @@ void webTask(void *) {
         bool post = false;
         if (webReadRequest(client, path, sizeof(path), query, sizeof(query), post)) {
 #if defined(STAMPLC_OTA)
-          netCfgConfirm();  // llega por la red en prueba: se queda
+          // Llega por la red en prueba (no por el Wi-Fi propio): se queda
+          if (WiFi.status() == WL_CONNECTED && client.localIP() == WiFi.localIP()) netCfgConfirm();
 #endif
           if (post) {
 #if defined(STAMPLC_OTA)
@@ -2670,6 +2818,8 @@ void webTask(void *) {
             webFwStart(client, query);
           } else if (strcmp(path, "/red") == 0) {
             webNetSave(client, query);
+          } else if (strcmp(path, "/redes") == 0) {
+            webSendScan(client);
 #endif
           } else {
             webSend(client, "404 Not Found", "text/plain", "No encontrado", 13);
