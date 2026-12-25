@@ -76,6 +76,9 @@ export interface VppModbusScreenState {
     mac_address?: string
     wifi_ssid?: string
     wifi_password?: string
+    /** Password for program upload over the network on an Ethernet project, which has
+     *  no Wi-Fi password to use (M5Stack StamPLC). Emitted as MBTCP_UPLOAD_PWD. */
+    upload_password?: string
     enable_dhcp?: boolean
     ip_address?: string
     gateway?: string
@@ -426,6 +429,7 @@ export function generateModbusDefines(
       lines.push('#define MBTCP_WIFI')
     } else {
       lines.push('#define MBTCP_ETHERNET')
+      if (net.upload_password) lines.push(`#define MBTCP_UPLOAD_PWD "${net.upload_password}"`)
       // Which driver, and where its chip select is. Both matter only for a
       // board that takes an SPI module: a part with its own MAC (ESP32 RMII,
       // the LOGO!, Portenta) never reaches this branch's generic include.

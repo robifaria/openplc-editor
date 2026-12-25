@@ -218,6 +218,29 @@ describe('generateModbusDefines', () => {
       expect(out).not.toContain('MBTCP_ETHERNET')
     })
 
+    it('emits the upload password on Ethernet only', () => {
+      const eth = generateModbusDefines(
+        { network: { enabled: true, interface: 'Ethernet' as const, upload_password: 'subida123' } },
+        'Serial',
+        tcpServer,
+      )
+      expect(eth).toContain('#define MBTCP_UPLOAD_PWD "subida123"')
+      const wifi = generateModbusDefines(
+        {
+          network: {
+            enabled: true,
+            interface: 'Wi-Fi' as const,
+            wifi_ssid: 'planta',
+            wifi_password: 's3cr3t',
+            upload_password: 'subida123',
+          },
+        },
+        'Serial',
+        tcpServer,
+      )
+      expect(wifi).not.toContain('MBTCP_UPLOAD_PWD')
+    })
+
     it('defaults to Ethernet when the section names no interface', () => {
       expect(generateModbusDefines({ network: { enabled: true } }, 'Serial', tcpServer)).toContain(
         '#define MBTCP_ETHERNET',

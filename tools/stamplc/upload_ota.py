@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Upload a compiled OpenPLC program to an M5Stack StamPLC over Wi-Fi (OTA).
+"""Upload a compiled OpenPLC program to an M5Stack StamPLC over the network (OTA).
 
 Compile the project in the OpenPLC Editor as usual (no need to upload by USB), then:
 
@@ -7,8 +7,8 @@ Compile the project in the OpenPLC Editor as usual (no need to upload by USB), t
     python3 upload_ota.py 192.168.1.50 ~/my_project    # or give the project folder
 
 The script:
-  1. reads the firmware the editor compiled and the Wi-Fi password from the project
-     (the OTA password is the Wi-Fi password);
+  1. reads the firmware the editor compiled and the password from the project (the
+     Wi-Fi password, or on an Ethernet project its upload password);
   2. asks the PLC for its state over Modbus TCP; OTA is only accepted in STOP, so if
      the PLC is in RUN it offers to stop it (all outputs switch off);
   3. connects to the StamPLC (TCP 3232) and sends the firmware;
@@ -21,8 +21,8 @@ HMAC-SHA256, fresh random numbers each time), the firmware travels encrypted wit
 derived from it for this session only, and the StamPLC checks the firmware's SHA-256,
 signed with the password, before accepting it. Three wrong passwords lock OTA for a minute.
 
-The StamPLC must be on Wi-Fi: with the W5500 module in use (Ethernet) OTA is not
-available, upload by USB.
+It works over Wi-Fi and over Ethernet (W5500). An Ethernet project needs an upload
+password, set with set_network.py; without one, upload by USB.
 
 Needs only the Python 3 standard library.
 """
@@ -85,11 +85,18 @@ def read_project(project):
         fail("the project board is %r, not %r" % (board, BOARD))
     net = (cfg.get("vendorScreenDataByBoard", {}).get(BOARD, {}).get("network")
            or cfg.get("vendorScreenData", {}).get("network") or {})
-    if net.get("interface") != "Wi-Fi":
-        fail("the project network is %r: OTA needs Wi-Fi" % net.get("interface"))
-    password = net.get("wifi_password") or ""
-    if len(password) < 8:
-        fail("the project has no Wi-Fi password: the StamPLC disables OTA on open networks")
+    iface = net.get("interface")
+    if iface == "Wi-Fi":
+        password = net.get("wifi_password") or ""
+        if len(password) < 8:
+            fail("the project has no Wi-Fi password: the StamPLC disables OTA on open networks")
+    elif iface == "Ethernet":
+        password = net.get("upload_password") or ""
+        if len(password) < 8:
+            fail("the project is on Ethernet and has no upload password: set one with\n"
+                 "  set_network.py, then compile and upload by USB once")
+    else:
+        fail("the project has no network interface set (Wi-Fi or Ethernet)")
 
     bin_path = os.path.join(project, *BIN_REL)
     if not os.path.isfile(bin_path):
@@ -102,7 +109,7 @@ def read_project(project):
 
 OTA_ITERATIONS = 10000
 OTA_ERRORS = {
-    1: "wrong password (the project's Wi-Fi password is not the one in the firmware)",
+    1: "wrong password (the project's password is not the one in the firmware)",
     2: "OTA is locked for a minute after three wrong passwords",
     3: "the PLC is not in STOP",
     4: "the firmware is too big or empty, or the StamPLC could not start the update",

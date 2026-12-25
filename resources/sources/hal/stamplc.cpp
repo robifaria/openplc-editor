@@ -55,11 +55,20 @@ extern "C" {
 #include "openplc.h"
 }
 
-// OTA por Wi-Fi: subir el firmware por red con tools/stamplc/upload_ota.py. Solo con el PLC
-// en STOP y conectado por Wi-Fi (el servidor va sobre la pila de red del ESP32, no sobre el
-// W5500). La contrasena es la del Wi-Fi del proyecto. STAMPLC_NO_OTA la quita del firmware.
-#if defined(MBTCP_WIFI) && defined(MBTCP_PWD) && !defined(STAMPLC_NO_OTA)
+// OTA: subir el firmware por red con tools/stamplc/upload_ota.py. Solo con el PLC en STOP.
+// Por Wi-Fi la atiende su propia tarea; si la placa arranco por Ethernet (Ethernet
+// automatico, o proyecto solo Ethernet), la tarea del PLC por el W5500 (otaEthPoll).
+// STAMPLC_NO_OTA la quita del firmware.
+// Proyecto en Wi-Fi: la contrasena del Wi-Fi. Proyecto solo Ethernet: la contrasena de
+// subida (upload_password en la red del proyecto, que el editor pasa como MBTCP_UPLOAD_PWD).
+#if !defined(STAMPLC_NO_OTA) && ((defined(MBTCP_WIFI) && defined(MBTCP_PWD)) || \
+                                 (defined(MBTCP_ETHERNET) && defined(MBTCP_UPLOAD_PWD)))
 #define STAMPLC_OTA
+#if defined(MBTCP_WIFI)
+#define STAMPLC_OTA_PWD MBTCP_PWD
+#else
+#define STAMPLC_OTA_PWD MBTCP_UPLOAD_PWD
+#endif
 #include <Update.h>
 #include <esp_random.h>
 #include <esp_mac.h>
@@ -1592,6 +1601,10 @@ static uint8_t g_ota_salt[16];
 static uint8_t g_ota_key[32];
 static bool g_ota_key_ready = false;
 static uint8_t g_ota_fails = 0;
+static bool g_ota_salt_ready = false;
+// Se llama tras cada trozo recibido (por Ethernet: enviar la imagen de la pantalla, que con
+// Ethernet solo envia la tarea del PLC, la misma que esta atendiendo la subida)
+static void (*g_ota_tick)() = nullptr;
 static uint32_t g_ota_locked_until = 0;
 
 static void otaPutBe32(uint8_t *p, uint32_t v) {
@@ -1699,6 +1712,7 @@ template <class C> static void otaSession(C &c, const char *password) {
     if (Update.write(buf, n) != n) { st = OTA_ERR_FLASH; break; }
     done += n;
     g_ota_pct = (int8_t)((uint64_t)done * 100 / size);
+    if (g_ota_tick != nullptr) g_ota_tick();
   }
 
   if (st == OTA_OK) {
@@ -1721,6 +1735,7 @@ template <class C> static void otaSession(C &c, const char *password) {
 // Tarea propia en el nucleo 0: una subida tarda unos segundos y asi el ciclo del PLC
 // (nucleo 1) no se detiene. El puerto solo esta abierto con el PLC en STOP y el Wi-Fi
 // conectado; en RUN se cierra.
+#if defined(MBTCP_WIFI)
 void otaTask(void *) {
   static WiFiServer server(OTA_PORT);
   bool listening = false;
@@ -1740,17 +1755,18 @@ void otaTask(void *) {
       WiFiClient client = server.accept();
       if (client) {
         client.setNoDelay(true);
-        otaSession(client, MBTCP_PWD);
+        otaSession(client, STAMPLC_OTA_PWD);
         client.stop();
       }
     }
     vTaskDelay(pdMS_TO_TICKS(20));
   }
 }
+#endif
 
 void otaStartTask() {
   // Sin contrasena (red abierta) no se activa: cualquiera podria cambiar el programa.
-  if (strlen(MBTCP_PWD) < 8) return;
+  if (strlen(STAMPLC_OTA_PWD) < 8) return;
   // Sal de la clave: propia de cada placa, a partir de su MAC de fabrica
   uint8_t mac[6] = {0};
   esp_efuse_mac_get_default(mac);
@@ -1761,8 +1777,32 @@ void otaStartTask() {
   uint8_t h[32];
   otaShaEnd(s, h);
   memcpy(g_ota_salt, h, sizeof(g_ota_salt));
+  g_ota_salt_ready = true;
+#if defined(MBTCP_WIFI)
   xTaskCreatePinnedToCore(otaTask, "stamplc_ota", 8192, nullptr, 1, nullptr, 0);
+#endif
 }
+
+#if defined(STAMPLC_W5500)
+// Subida por Ethernet. Desde updateOutputBuffers(): la tarea del PLC es la unica que usa el
+// W5500 (comparte el bus SPI con la pantalla). En RUN no hace nada; en STOP, con el
+// programa parado, atiende la sesion entera (unos segundos) y al acabar bien reinicia.
+static void otaEthPoll() {
+  if (!g_ota_salt_ready || !netIsEthernet() || !otaPlcStopped()) return;
+  static EthernetServer server(OTA_PORT);
+  static bool listening = false;
+  if (!listening) {
+    server.begin();
+    listening = true;
+  }
+  EthernetClient client = server.accept();
+  if (!client) return;
+  g_ota_tick = displayPushFrame;
+  otaSession(client, STAMPLC_OTA_PWD);
+  g_ota_tick = nullptr;
+  client.stop();
+}
+#endif
 #endif
 
 // --- Pagina web de estado ---
@@ -3056,5 +3096,8 @@ void updateOutputBuffers() {
 #if defined(STAMPLC_W5500)
   displayPushFrame();
   g_plc_cycled = true;
+#endif
+#if defined(STAMPLC_W5500) && defined(STAMPLC_OTA)
+  otaEthPoll();  // solo actua en STOP y con Ethernet en uso
 #endif
 }

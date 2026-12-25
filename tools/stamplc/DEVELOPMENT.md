@@ -36,7 +36,8 @@ committed. Tools meant for users go in `tools/stamplc/` and are committed.
 | `src/backend/shared/firmware/hals.json` | Restart `npm run dev` (it is bundled at start) |
 | Library list (`arduino-dependencies.ts`) | Installed at editor start; meanwhile `arduino-cli lib install Name@ver` |
 
-Upload: from the editor over USB, or over Wi-Fi with `tools/stamplc/upload_ota.py IP PROJECT`
+Upload: from the editor over USB, or over the network (Wi-Fi or Ethernet) with
+`tools/stamplc/upload_ota.py IP PROJECT`
 once the firmware has OTA. Command-line build and upload with the editor's own tools:
 
 ```bash
@@ -87,7 +88,11 @@ Firmware size with everything: about 1.11 MB of 3.3 MB (`default_8MB`, two OTA s
   coil and `%QW` is set to 0 **every scan**, so outputs cannot carry commands in STOP; the
   RTC set (`%QW0/1`) and the display page (`%QW2`) only work in RUN. Modbus success byte for
   the OpenPLC function codes is `0x7E`.
-- **OTA:** own protocol on TCP 3232, only in STOP and on Wi-Fi; the protocol is described in
+- **OTA:** own protocol on TCP 3232, only in STOP. Password `STAMPLC_OTA_PWD`: `MBTCP_PWD` on
+  Wi-Fi projects, `MBTCP_UPLOAD_PWD` on Ethernet projects (the editor emits it from
+  `network.upload_password`, Ethernet branch of `modbus-defines.ts`). On Wi-Fi in the
+  `stamplc_ota` task; on Ethernet from `updateOutputBuffers()` (`otaEthPoll()`: the PLC task
+  owns the W5500; `g_ota_tick` pushes the display frame during the session). The protocol is described in
   the HAL. Crypto (SHA-256, HMAC, PBKDF2) is implemented in the HAL because the mbedTLS API
   changes between core versions; keep it byte-compatible with `upload_ota.py`.
 - **Web RUN/STOP and clock:** `GET /reto` returns the OTA salt and a 16-byte nonce (one use,
@@ -175,12 +180,26 @@ powers the probe; `4` = G4 driven high to power it),
 
 ## Pending
 
-- OTA over Ethernet (W5500), with its own password for Ethernet-only projects.
+- Status page over Ethernet (today only over Wi-Fi); in RUN it must not lengthen the PLC
+  cycle, e.g. serve it only in STOP.
 - Modbus master over RS485, CAN, microSD.
 
 ## Last state
 
-Last module: the display redraws as soon as an input or a relay changes. `displayDirect()`
+Last module: program upload (OTA) over Ethernet. `otaEthPoll()`, called from
+`updateOutputBuffers()`, does nothing unless the PLC is in STOP and Ethernet is in use;
+then it listens on 3232 with an `EthernetServer` (`accept()`, because the board speaks
+first) and runs the same `otaSession()`. Wi-Fi projects use the Wi-Fi password (also when
+they start on Ethernet); Ethernet projects use `upload_password`, asked by
+`set_network.py`, emitted as `MBTCP_UPLOAD_PWD` (test in `modbus-defines.test.ts`) and read
+by `upload_ota.py`. An Ethernet build has no `otaTask` (Wi-Fi) and is about 616 KB.
+Tested on the board (W5500 on router port 3, IOT_NET, .250): Wi-Fi project started on
+Ethernet, upload of 1 151 776 bytes; Ethernet project with fixed IP .250 (first test of a
+fixed address over Ethernet) and upload password, upload of 615 968 bytes; Wi-Fi project
+on Wi-Fi again, upload of 1 151 776 bytes. Each time `OTA nn%` on the display and back in
+RUN after 2.5 to 6.5 s. The editor's 46 `modbus-defines` tests pass.
+
+Before that: the display redraws as soon as an input or a relay changes. `displayDirect()`
 decides at run time: once the PLC has run a cycle (`g_plc_cycled`, set in
 `updateOutputBuffers`) the network is chosen, and if it is not Ethernet nothing else uses
 the W5500, so the `stamplc_lcd` task (core 0) pushes the frame itself and checks

@@ -48,11 +48,12 @@ def show(net):
     if not net:
         print("  (no network settings)")
         return
-    for key in ("enabled", "interface", "wifi_ssid", "wifi_password", "enable_dhcp",
-                "ip_address", "subnet", "gateway", "dns", "mac_address"):
+    for key in ("enabled", "interface", "wifi_ssid", "wifi_password", "upload_password",
+                "enable_dhcp", "ip_address", "subnet", "gateway", "dns", "mac_address"):
         if key in net:
-            value = "***" if key == "wifi_password" and net[key] else net[key]
-            print("  %-14s %s" % (key, value))
+            secret = key in ("wifi_password", "upload_password")
+            value = "***" if secret and net[key] else net[key]
+            print("  %-15s %s" % (key, value))
 
 
 def ask(prompt, default=None):
@@ -167,6 +168,36 @@ def ask_password(current):
         return first
 
 
+def ask_upload_password(current):
+    """Upload password for an Ethernet project, typed twice; None keeps the current one."""
+    print("  Program upload over the network (upload_ota.py) needs a password of its own on")
+    print("  Ethernet: 8 to 63 characters, without \" or \\.")
+    while True:
+        if current:
+            print("  Enter alone keeps the current one (%d characters)." % len(current))
+        first = read_masked("Upload password: ")
+        if not first:
+            if current:
+                print("  Keeping the current upload password.")
+                return None
+            if ask_yes_no("No upload password: upload only by USB?", False):
+                return ""
+            continue
+        if not 8 <= len(first) <= 63 or '"' in first or "\\" in first:
+            print("  It needs 8 to 63 characters, without \" or \\. Try again.")
+            continue
+        second = read_masked("Repeat it: ")
+        if first != second:
+            print("  The two entries do not match. Try again.")
+            continue
+        print("  Upload password: %d characters." % len(first))
+        if ask_yes_no("Show it to check it?", False):
+            print("  [%s]" % first)
+            if not ask_yes_no("Is it right?", True):
+                continue
+        return first
+
+
 def nearby_networks():
     """2.4 GHz networks seen by this computer (nmcli, Linux), strongest first. Empty if unknown."""
     if not shutil.which("nmcli"):
@@ -246,6 +277,12 @@ def main():
         password = ask_password(current.get("wifi_password", ""))
         if password is not None:
             net["wifi_password"] = password
+    else:
+        password = ask_upload_password(current.get("upload_password", ""))
+        if password == "":
+            net.pop("upload_password", None)
+        elif password is not None:
+            net["upload_password"] = password
 
     net["enable_dhcp"] = ask_yes_no("Get the address by DHCP?", current.get("enable_dhcp", True))
     if net["enable_dhcp"]:
@@ -254,8 +291,6 @@ def main():
     else:
         print("  Use an address the router does not hand out: outside its DHCP range, or one")
         print("  no device uses. A DHCP reservation in the router is the alternative.")
-        if net["interface"] == "Ethernet":
-            print("  Note: a fixed address over Ethernet has not been tested on the StamPLC.")
         net["ip_address"] = ask_ip("IP address", current.get("ip_address"))
         net["subnet"] = ask_ip("Subnet mask", current.get("subnet", "255.255.255.0"))
         net["gateway"] = ask_ip("Gateway (router)", current.get("gateway"))
@@ -278,8 +313,8 @@ def main():
 
     print("Saved. Backup: %s" % backup)
     print("Open the project in the editor, compile and upload.")
-    if net["interface"] == "Wi-Fi" or net.get("wifi_password"):
-        print("The Wi-Fi password is stored in configuration.json and in the firmware:")
+    if net.get("wifi_password") or net.get("upload_password"):
+        print("The passwords are stored in configuration.json and in the firmware:")
         print("keep this project out of public repositories.")
 
 
