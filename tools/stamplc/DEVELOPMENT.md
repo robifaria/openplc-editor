@@ -175,8 +175,6 @@ powers the probe; `4` = G4 driven high to power it),
 
 ## Pending
 
-- Own access point: the automatic start after 5 min without a network and the switch-off
-  after 15 min are not tested on the board yet (B at power-up and the scan are).
 - OTA over Ethernet (W5500), with its own password for Ethernet-only projects.
 - Modbus master over RS485, CAN, microSD.
 
@@ -196,6 +194,10 @@ and was not retested.
 Before that: the board's own Wi-Fi access point and *Buscar redes*. Tested on the board:
 B held at power-up (until the LED turned blue) created `StamPLC-CE70`, the phone joined it and opened
 `http://192.168.4.1/`, and *Buscar redes* listed the nearby 2.4 GHz networks as buttons.
+Later tested too: with the project network switched off at the router the display went to
+`Conectando...` and about 5 min later to `AP` and `192.168.4.1` (`StamPLC-CE70` on the
+phone), with the PLC in RUN throughout; with the network back the board reconnected at
+once, and its own Wi-Fi went off 15 min after it had started.
 
 Before that: Wi-Fi network setup from the status page. Tested on the board: fixed IP changed
 to .251 from the page and confirmed by opening it there; .252 saved and not opened went
