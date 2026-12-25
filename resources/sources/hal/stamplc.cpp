@@ -1059,6 +1059,7 @@ void readSensors() {
 constexpr uint8_t BACKLIGHT_MASK      = 0x80;  // P7
 constexpr int     SD_CS_PIN           = 10;
 constexpr uint32_t DISPLAY_PERIOD_MS  = 500;
+constexpr uint32_t DISPLAY_POLL_MS    = 50;   // sin Ethernet: mirar cambios de IN/OUT
 
 constexpr uint16_t COL_BLACK  = 0x0000;
 constexpr uint16_t COL_WHITE  = 0xFFFF;
@@ -1334,7 +1335,28 @@ void drawStatus(LovyanGFX &g) {
 // memoria y la imagen la envia la tarea del PLC (displayPushFrame), la misma que usa el
 // W5500, asi nunca coinciden en el bus.
 volatile bool g_frame_ready = false;
+// El PLC ya ha hecho un ciclo: la red esta elegida y, si es Wi-Fi, nadie mas usa el W5500
+volatile bool g_plc_cycled = false;
 #endif
+
+// Sin Ethernet en uso la pantalla la envia esta tarea (nucleo 0): puede redibujar en cuanto
+// cambie una entrada o un rele sin tocar el ciclo del PLC
+static bool displayDirect() {
+#if defined(STAMPLC_W5500)
+  return g_plc_cycled && !netIsEthernet() && !g_frame_ready;
+#else
+  return true;
+#endif
+}
+
+// Espera hasta el siguiente dibujo: DISPLAY_PERIOD_MS, o antes si cambia una entrada o un rele
+// desde los valores que se iban a dibujar. Solo lee dos variables.
+static void displayWaitChange(uint8_t in0, uint8_t out0) {
+  for (uint32_t t = 0; t < DISPLAY_PERIOD_MS; t += DISPLAY_POLL_MS) {
+    vTaskDelay(pdMS_TO_TICKS(DISPLAY_POLL_MS));
+    if (g_in_bits != in0 || g_out_p0_cache != out0) return;
+  }
+}
 
 void displayTask(void *) {
   for (;;) {
@@ -1342,17 +1364,21 @@ void displayTask(void *) {
       vTaskDelay(pdMS_TO_TICKS(DISPLAY_PERIOD_MS));
       continue;
     }
+    if (displayDirect()) {
+      const uint8_t in0 = g_in_bits, out0 = g_out_p0_cache;  // antes de dibujar
+      if (g_canvas != nullptr) {
+        drawStatus(*g_canvas);
+        g_canvas->pushSprite(0, 0);
+      } else {
+        drawStatus(g_display);
+      }
+      displayWaitChange(in0, out0);
+      continue;
+    }
 #if defined(STAMPLC_W5500)
     if (g_canvas != nullptr && !g_frame_ready) {
       drawStatus(*g_canvas);
       g_frame_ready = true;
-    }
-#else
-    if (g_canvas != nullptr) {
-      drawStatus(*g_canvas);
-      g_canvas->pushSprite(0, 0);
-    } else {
-      drawStatus(g_display);
     }
 #endif
     vTaskDelay(pdMS_TO_TICKS(DISPLAY_PERIOD_MS));
@@ -3029,5 +3055,6 @@ void updateOutputBuffers() {
 #endif
 #if defined(STAMPLC_W5500)
   displayPushFrame();
+  g_plc_cycled = true;
 #endif
 }

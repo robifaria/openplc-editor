@@ -62,7 +62,9 @@ Firmware size with everything: about 1.11 MB of 3.3 MB (`default_8MB`, two OTA s
 - **Buses:** internal I2C `Wire` (SDA G13, SCL G15; AW9523B 0x59, PI4IOE5V6408 0x43, LM75B
   0x48, INA226 0x40, RX8130CE 0x32), PORT.A I2C `Wire1` (SDA G2, SCL G1), SPI shared by the
   display and the W5500 (SCK G7, MOSI G8, MISO G9; display CS G12, W5500 CS G11; with
-  Ethernet the frame is pushed from the PLC task), 1-Wire on G5 powered from G4, RS485 on
+  Ethernet in use the frame is pushed from the PLC task every 500 ms; on Wi-Fi the display
+  task pushes it itself and redraws within 50 ms of an IN/OUT change, see `displayDirect()`),
+  1-Wire on G5 powered from G4, RS485 on
   `Serial1` (RX G39, TX G0, DE G46). Shared reset G3 (expanders + display), pulsed by the HAL.
 - **Buffers:** in `hardwareInit` the `int_input[]` / `bool_input[][]` pointers exist only for
   located variables the program declares; `mapEmptyBuffers` fills the rest (pin-mapping rows,
@@ -180,7 +182,18 @@ powers the probe; `4` = G4 driven high to power it),
 
 ## Last state
 
-Last module: the board's own Wi-Fi access point and *Buscar redes*. Tested on the board:
+Last module: the display redraws as soon as an input or a relay changes. `displayDirect()`
+decides at run time: once the PLC has run a cycle (`g_plc_cycled`, set in
+`updateOutputBuffers`) the network is chosen, and if it is not Ethernet nothing else uses
+the W5500, so the `stamplc_lcd` task (core 0) pushes the frame itself and checks
+`g_in_bits` / `g_out_p0_cache` every 50 ms (otherwise every 500 ms, as before). The PLC
+task only gains the store to `g_plc_cycled`. A first version chose at build time and never
+ran: `MBTCP_WIFI_ETH_AUTO` is always in the board's `define` list, so `STAMPLC_W5500` is
+defined in Wi-Fi builds too. Tested on the board (started on Wi-Fi): the relay driven by a
+button and its OUT mark change together. Started on Ethernet the code path is the old one
+and was not retested.
+
+Before that: the board's own Wi-Fi access point and *Buscar redes*. Tested on the board:
 B held at power-up (until the LED turned blue) created `StamPLC-CE70`, the phone joined it and opened
 `http://192.168.4.1/`, and *Buscar redes* listed the nearby 2.4 GHz networks as buttons.
 

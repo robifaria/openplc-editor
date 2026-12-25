@@ -729,7 +729,9 @@ after each change. With NTP, a time set over Modbus is overwritten at the next s
 ## Status display
 
 The built-in 1.14" screen shows the board status with no configuration. It is drawn by the
-firmware itself, not by the PLC program, and refreshes every 500 ms:
+firmware itself, not by the PLC program. It refreshes every 500 ms, and also as soon as an
+input or a relay changes when the board started on Wi-Fi. When it started on Ethernet it
+only refreshes every 500 ms, because the display shares the SPI bus with the W5500:
 
 | Line | Content |
 |---|---|
