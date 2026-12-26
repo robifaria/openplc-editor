@@ -154,7 +154,8 @@ input register / holding register = word number.
 `tools/stamplc/list_io.py PROJECT` prints this table for a given project and checks it against
 what the HAL expects (basic rows by position, optional rows by pin). Its `BASICAS` and
 `OPCIONALES` lists must be kept in step with the HAL when a signal is added, and so must
-`FILAS` in `tools/stamplc/set_pins.py`, which writes the whole table into a project.
+`FILAS` in `tools/stamplc/set_pins.py`, which writes the whole table into a project. The
+signal texts are in Spanish and English (`BASICAS`/`OPCIONALES` carry both, messages in `T`).
 
 | Address | Pin label | Content | Status |
 |---|---|---|---|
@@ -204,7 +205,16 @@ compile error). Switches written as `"NAME 0"` (all at 0): `STAMPLC_NO_DISPLAY`,
 
 ## Last state
 
-Last module: `tools/stamplc/set_pins.py`. Writes the 39 rows (basic by position, optional by
+Last module: `tools/stamplc/set_pins_gui.py` and languages. `set_pins.py` split into
+`cargar()`, `resumen()`, `escribir()`, `comprobar()` so the window runs the same code;
+`list_io.py` gives `informe()` (text) and both take `--lang es|en` (default `STAMPLC_LANG`,
+then `LANG`). The window (tkinter) chooses the folder, shows the summary, writes after a
+confirmation and shows the `list_io` table; language and last folder in
+`~/.config/stamplc-tools.json`. Spanish output of `list_io.py` unchanged (checked on six
+test projects with every warning); same file written in both languages. Tested on the
+computer: the window in English on a new project, 39 rows, no warnings.
+
+Before that: `tools/stamplc/set_pins.py`. Writes the 39 rows (basic by position, optional by
 pin) under the `M5Stack StamPLC` key of `devices/pin-mapping.json` (per-board dict; a legacy
 flat list is keyed under the project's board), addresses computed by position, aliases kept
 by (type, pin), unknown rows dropped and listed, other boards untouched, same layout as the

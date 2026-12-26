@@ -208,6 +208,18 @@ add a short `TON` (30–50 ms) in the program as debounce.
    in a project created with another board (the editor starts with *OpenPLC Simulator*) the
    rows appear when you choose **M5Stack StamPLC**. Then open the project again.
 
+   The same tool in a window, to choose the folder with the mouse:
+
+   ```bash
+   python3 tools/stamplc/set_pins_gui.py
+   ```
+
+   It shows what will change, writes on *Write pin mapping* and shows the `list_io.py` table.
+   It needs tkinter (Fedora: `sudo dnf install python3-tkinter`; Debian/Ubuntu:
+   `sudo apt install python3-tk`). The window speaks Spanish or English (chosen top right,
+   remembered in `~/.config/stamplc-tools.json`); `set_pins.py` and `list_io.py` take
+   `--lang es` or `--lang en`, and otherwise follow `STAMPLC_LANG` or the system language.
+
    To see where each signal is in a project, run (it only reads the project):
 
    ```bash
@@ -858,6 +870,7 @@ value changes the limit). It is for finding what slows the PLC down; leave it at
 | `resources/sources/Baremetal/modbus_tcp.h` | Board option `MBTCP_WIFI_ETH_AUTO`: builds Wi-Fi and the WIZnet Ethernet library together (generic boards only), or Wi-Fi and the ESP32 core's ETH driver with `MBETH_ESP_SPI` |
 | `resources/sources/Baremetal/modbus_tcp.cpp` | With `MBETH_ESP_SPI` and Ethernet: the SPI module (W5500) through the ESP32 core's ETH driver (no INT pin, shared Arduino SPI bus), and the same Modbus server as the ESP32 boards with their own Ethernet. With `MBTCP_WIFI_ETH_AUTO`: at start-up use the SPI Ethernet module if it has a cable, otherwise Wi-Fi; the Modbus TCP server listens on the one chosen. With `MBETH_ESP_SPI` the module goes through the ETH driver (stopped if Wi-Fi is used) and one `WiFiServer` listens on either network. Fix for any ESP32 board with an SPI Ethernet module: with no MAC in the project, use one derived from the chip's factory MAC instead of an invalid one (with which DHCP never answers). Weak hook `mbtcp_wifi_begin_override()`: a board can start Wi-Fi with a network it stores itself (the StamPLC's web page); other boards keep the compiled network |
 | `tools/stamplc/set_network.py` | Sets the project's network (Wi-Fi or Ethernet, DHCP or fixed address, upload password on Ethernet) in `devices/configuration.json` |
+| `tools/stamplc/set_pins_gui.py` | Window (tkinter, Spanish/English) for `set_pins.py`: choose the project folder, see the changes, write, check |
 | `tools/stamplc/set_pins.py` | Writes the full StamPLC pin mapping into a project (`devices/pin-mapping.json`), keeping its aliases and the other boards' rows, then checks it with `list_io.py` |
 | `tools/stamplc/upload_ota.py` | Uploads the compiled program over the network (OTA, Wi-Fi or Ethernet): stops the PLC over Modbus TCP, sends the firmware encrypted and authenticated, waits for the restart |
 | `tools/stamplc/set_rtc_time.py` | Sets the RTC from a computer over Modbus TCP |
