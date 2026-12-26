@@ -355,7 +355,7 @@ start-up whether a W5500 is on the bus and has a cable:
 
 | At start-up | Result |
 |---|---|
-| No W5500 on the bus | Wi-Fi (not tested yet with the ESP32 core's driver) |
+| No W5500 on the bus | Wi-Fi, without waiting (connected about 2 s after start-up) |
 | W5500, no cable | Wi-Fi, after waiting up to 5 s for a link |
 | W5500 and cable | Ethernet: DHCP (up to 10 s) or the project's fixed address; Wi-Fi if no address comes |
 
@@ -406,8 +406,8 @@ be used for a DHCP reservation. A `"mac_address": "02:12:34:56:78:9A"` entry in 
 **Notes:**
 
 - With `"interface": "Ethernet"`, the address (DHCP or fixed) is set up in the
-  background: the PLC does not wait for it. Plugging the cable in later should bring the
-  network up without a restart (not tested yet).
+  background: the PLC does not wait for it. Plugging the cable in later brings the
+  network up without a restart, about 2 s after plugging it in.
 - The display shows `Eth`: green = connected with an address, orange = cable but no
   address, grey = no cable (`Sin cable`).
 - The ESP32 core's Ethernet driver comes with the editor; nothing to add.

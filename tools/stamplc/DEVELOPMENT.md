@@ -199,11 +199,14 @@ compile error). Switches written as `"NAME 0"` (all at 0): `STAMPLC_NO_DISPLAY`,
 
 ## Pending
 
-- Not tested: Ethernet-only with the cable plugged in after start-up; automatic mode with
-  no W5500 on the bus.
 - Modbus master over RS485, CAN, microSD.
 
 ## Last state
+
+Tested on the board afterwards: automatic mode with the W5500 removed (power off) goes
+straight to Wi-Fi, connected about 2 s after power-on, page fine; Ethernet-only project
+started without cable (display `Eth` grey, `Sin cable`, RUN), cable plugged in without a
+restart: `Eth` green with .250 about 2 s later, page fine.
 
 Last module: `tools/stamplc/set_pins_gui.py` and languages. `set_pins.py` split into
 `cargar()`, `resumen()`, `escribir()`, `comprobar()` so the window runs the same code;
