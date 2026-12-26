@@ -153,7 +153,8 @@ input register / holding register = word number.
 
 `tools/stamplc/list_io.py PROJECT` prints this table for a given project and checks it against
 what the HAL expects (basic rows by position, optional rows by pin). Its `BASICAS` and
-`OPCIONALES` lists must be kept in step with the HAL when a signal is added.
+`OPCIONALES` lists must be kept in step with the HAL when a signal is added, and so must
+`FILAS` in `tools/stamplc/set_pins.py`, which writes the whole table into a project.
 
 | Address | Pin label | Content | Status |
 |---|---|---|---|
@@ -199,12 +200,19 @@ compile error). Switches written as `"NAME 0"` (all at 0): `STAMPLC_NO_DISPLAY`,
 
 - Not tested: Ethernet-only with the cable plugged in after start-up; automatic mode with
   no W5500 on the bus.
-- `tools/stamplc/set_pins.py`: write the StamPLC pin mapping into a project (keeping aliases).
 - Modbus master over RS485, CAN, microSD.
 
 ## Last state
 
-Last module: W5500 through the ESP32 core's ETH driver, stage 3 (cleanup). Removed from the
+Last module: `tools/stamplc/set_pins.py`. Writes the 39 rows (basic by position, optional by
+pin) under the `M5Stack StamPLC` key of `devices/pin-mapping.json` (per-board dict; a legacy
+flat list is keyed under the project's board), addresses computed by position, aliases kept
+by (type, pin), unknown rows dropped and listed, other boards untouched, same layout as the
+editor (2 spaces); asks before writing, then runs `list_io.py`. Tested: a new project (board
+*OpenPLC Simulator*, warned) got the 39 rows, `list_io.py` without warnings, and the editor
+showed them all with their aliases after choosing M5Stack StamPLC.
+
+Before that: W5500 through the ESP32 core's ETH driver, stage 3 (cleanup). Removed from the
 HAL everything under `STAMPLC_W5500` / `STAMPLC_WEB_ETH` (WIZnet library: minimal page and
 `webEthPoll`, `otaEthPoll`, NTP over the W5500, link polling and frame pushed from the PLC
 task, `g_ota_tick`, `g_web_wait_ms`); the display task always draws and pushes. `#error` if
