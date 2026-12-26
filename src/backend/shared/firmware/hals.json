@@ -158,7 +158,13 @@
       "MBETH_ESP_SPI_MISO 9",
       "MBETH_ESP_SPI_MOSI 8",
       "MBETH_ESP_SPI_IRQ -1",
-      "MBETH_ESP_SPI_RST -1"
+      "MBETH_ESP_SPI_RST -1",
+      "STAMPLC_NO_WEB 0",
+      "STAMPLC_NO_OTA 0",
+      "STAMPLC_NO_DISPLAY 0",
+      "STAMPLC_NO_TOF 0",
+      "STAMPLC_NO_ENV3 0",
+      "STAMPLC_CYCLE_STATS 0"
     ],
     "capabilities": {
       "pinMapping": true,

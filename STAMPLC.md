@@ -467,7 +467,8 @@ smooth them, average a few readings in the program. With nothing in front, or be
 1.2 m in normal light (2 m in the dark), the sensor reports no target and `%IW7` is −1.
 
 The `VL53L0X` library (Pololu) is installed by the editor. To leave the sensor out of the
-firmware, add `STAMPLC_NO_TOF` to the board's `define` list in `hals.json`.
+firmware, change `"STAMPLC_NO_TOF 0"` to `"STAMPLC_NO_TOF 1"` in the board's `define` list
+in `hals.json`.
 
 ## Unit ENV-III environment sensor
 
@@ -492,8 +493,8 @@ The pressure is the absolute one at the sensor: weather reports give it reduced 
 which is about 1 hPa more for every 8 m of altitude. The temperature is the sensor's own:
 keep the unit away from the StamPLC and other sources of heat.
 
-No library is needed. To leave the sensor out of the firmware, add `STAMPLC_NO_ENV3` to the
-board's `define` list in `hals.json`.
+No library is needed. To leave the sensor out of the firmware, change `"STAMPLC_NO_ENV3 0"`
+to `"STAMPLC_NO_ENV3 1"` in the board's `define` list in `hals.json`.
 
 ## Status page in the browser
 
@@ -598,8 +599,8 @@ the same full page is served, by the same task, without the *Red Wi-Fi* tab. The
 password is the upload password on an Ethernet project and the Wi-Fi password on a Wi-Fi
 project.
 
-To leave the page out of the firmware, add `STAMPLC_NO_WEB` to the board's `define`
-list in `hals.json`.
+To leave the page out of the firmware, change `"STAMPLC_NO_WEB 0"` to `"STAMPLC_NO_WEB 1"`
+in the board's `define` list in `hals.json`.
 
 ## RUN / STOP and upload over the network (OTA)
 
@@ -658,8 +659,8 @@ the script:
    and, if it is in RUN, offers to stop it (`--yes` does not ask). Then it sends the
    firmware and waits for the board to come back in RUN. It needs only Python 3.
 
-To leave OTA out of the firmware, add `STAMPLC_NO_OTA` to the board's `define` list in
-`hals.json`.
+To leave OTA out of the firmware, change `"STAMPLC_NO_OTA 0"` to `"STAMPLC_NO_OTA 1"` in the
+board's `define` list in `hals.json`.
 
 ## Modbus RTU over RS485
 
@@ -796,8 +797,8 @@ the screen comes on and redraws within 500 ms. The program can drive it too, for
 
 If the program drives `%QX0.7`, a value written over Modbus is overwritten on the next scan.
 
-To run without the display, add `STAMPLC_NO_DISPLAY` to the board's `define` list in
-`hals.json` and restart the editor: the screen stays blank (`%QX0.7` = 1 switches its backlight
+To run without the display, change `"STAMPLC_NO_DISPLAY 0"` to `"STAMPLC_NO_DISPLAY 1"` in
+the board's `define` list in `hals.json` and restart the editor: the screen stays blank (`%QX0.7` = 1 switches its backlight
 off) and the rest of the board works as usual.
 
 Hardware notes, in case you change the code: the ST7789V2 panel (SPI: SCK G7, MOSI G8,
@@ -806,12 +807,41 @@ start-up (10 ms low, then 64 ms before the first I2C access), which resets the d
 both expanders at once; the display library is set not to touch G3. The microSD slot shares
 the SPI bus (CS G10, kept high). The backlight is P7 of the PI4IOE5V6408 (active low).
 
+## Build options
+
+The board's `define` list in `hals.json` carries these switches, all at 0 (as described
+above, everything in). Change a 0 to 1, restart the editor and compile:
+
+| Line | With 1 |
+|---|---|
+| `"STAMPLC_NO_WEB 0"` | no status page |
+| `"STAMPLC_NO_OTA 0"` | no upload over the network (nor RUN/STOP and clock from the page) |
+| `"STAMPLC_NO_DISPLAY 0"` | display off |
+| `"STAMPLC_NO_TOF 0"` | no Unit ToF |
+| `"STAMPLC_NO_ENV3 0"` | no Unit ENV-III |
+| `"STAMPLC_CYCLE_STATS 0"` | PLC scan measure over USB (below) |
+
+`hals.json` is JSON, which has no comments, so a line is switched with its value rather
+than commented out. A line written without a value (`"STAMPLC_NO_WEB"`, as in older
+versions) counts as 1.
+
+**PLC scan measure.** With `"STAMPLC_CYCLE_STATS 1"` the firmware times each PLC scan (from
+one output update to the next) and every 5 s prints a summary on the USB serial port
+(115200 baud):
+
+```
+[CICLO] min 16.0 ms  media 18.1 ms  max 24.0 ms  largos (> 25 ms) 0
+```
+
+`largos` counts the scans longer than 25 ms (adding `STAMPLC_CYCLE_LONG_MS` with another
+value changes the limit). It is for finding what slows the PLC down; leave it at 0 otherwise.
+
 ## Implementation
 
 | File | Purpose |
 |---|---|
 | `src/backend/shared/firmware/hals.json` | Board entry `M5Stack StamPLC` (core `esp32:esp32`, FQBN options `CDCOnBoot=cdc`, `USBMode=hwcdc`, `FlashSize=8M`, `PartitionScheme=default_8MB`); UARTs `Serial` and `Serial1`, RS485 enable pin `Serial1: 46`; network interfaces `Wi-Fi` and `Ethernet`; time zone `STAMPLC_TZ`; automatic Ethernet `MBTCP_WIFI_ETH_AUTO`; W5500 through the ESP32 core's driver `MBETH_ESP_SPI` and its pins |
-| `resources/sources/hal/stamplc.cpp` | Hardware layer over I2C: AW9523B (inputs, relays), PI4IOE5V6408 (buttons, RGB LED), LM75B and INA226 (sensors), RX8130CE (RTC and backup charging, NTP sync over Wi-Fi or the W5500), DS18B20 on PORT.C, Unit ToF (VL53L0X) and Unit ENV-III (SHT30, QMP6988) on PORT.A detected automatically, ST7789V2 status display (M5GFX) with the RUN/STOP state and a selectable bottom line; secure OTA over Wi-Fi or the W5500 (Wi-Fi password, or `MBTCP_UPLOAD_PWD` on Ethernet projects; own protocol: challenge-response, encrypted transfer, SHA-256 check; only in STOP); status page in the browser over Wi-Fi or Ethernet (HTTP port 80, `/` and `/estado.json`; RUN/STOP, RTC setting, program upload and Wi-Fi network setup with the Wi-Fi password through `/reto`, `/mando`, `/fwinicio`, `POST /firmware` and `/red`; network stored in NVS, A + C rescue at power-up; own access point `StamPLC-XXXX` at 192.168.4.1 with B at power-up or after 5 min without a network, `/redes` scan); RS485 pins of `Serial1`; W5500 on the StamPLC-Bus through the ESP32 core's ETH driver (software reset at start-up, GPIO interrupt service installed from core 0) |
+| `resources/sources/hal/stamplc.cpp` | Hardware layer over I2C: AW9523B (inputs, relays), PI4IOE5V6408 (buttons, RGB LED), LM75B and INA226 (sensors), RX8130CE (RTC and backup charging, NTP sync over Wi-Fi or Ethernet), DS18B20 on PORT.C, Unit ToF (VL53L0X) and Unit ENV-III (SHT30, QMP6988) on PORT.A detected automatically, ST7789V2 status display (M5GFX) with the RUN/STOP state and a selectable bottom line; secure OTA over Wi-Fi or Ethernet (Wi-Fi password, or `MBTCP_UPLOAD_PWD` on Ethernet projects; own protocol: challenge-response, encrypted transfer, SHA-256 check; only in STOP); status page in the browser over Wi-Fi or Ethernet (HTTP port 80, `/` and `/estado.json`; RUN/STOP, RTC setting, program upload and Wi-Fi network setup with the Wi-Fi password through `/reto`, `/mando`, `/fwinicio`, `POST /firmware` and `/red`; network stored in NVS, A + C rescue at power-up; own access point `StamPLC-XXXX` at 192.168.4.1 with B at power-up or after 5 min without a network, `/redes` scan); RS485 pins of `Serial1`; W5500 on the StamPLC-Bus through the ESP32 core's ETH driver (software reset at start-up, GPIO interrupt service installed from core 0) |
 | `src/backend/shared/packages/arduino-dependencies.ts` | Adds `M5GFX@0.3.1` and `VL53L0X@1.3.1` to the libraries the editor installs at startup |
 | `resources/sources/Baremetal/modbus_tcp.h` | Board option `MBTCP_WIFI_ETH_AUTO`: builds Wi-Fi and the WIZnet Ethernet library together (generic boards only), or Wi-Fi and the ESP32 core's ETH driver with `MBETH_ESP_SPI` |
 | `resources/sources/Baremetal/modbus_tcp.cpp` | With `MBETH_ESP_SPI` and Ethernet: the SPI module (W5500) through the ESP32 core's ETH driver (no INT pin, shared Arduino SPI bus), and the same Modbus server as the ESP32 boards with their own Ethernet. With `MBTCP_WIFI_ETH_AUTO`: at start-up use the SPI Ethernet module if it has a cable, otherwise Wi-Fi; the Modbus TCP server listens on the one chosen. With `MBETH_ESP_SPI` the module goes through the ETH driver (stopped if Wi-Fi is used) and one `WiFiServer` listens on either network. Fix for any ESP32 board with an SPI Ethernet module: with no MAC in the project, use one derived from the chip's factory MAC instead of an invalid one (with which DHCP never answers). Weak hook `mbtcp_wifi_begin_override()`: a board can start Wi-Fi with a network it stores itself (the StamPLC's web page); other boards keep the compiled network |

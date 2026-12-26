@@ -12,16 +12,38 @@
 #include "Arduino.h"
 #include "defines.h"
 
+// Opciones en la lista define del StamPLC en hals.json, con 0 o 1 (vienen todas a 0):
+// "STAMPLC_NO_WEB 1" quita la pagina web, "STAMPLC_CYCLE_STATS 1" enciende la medida del
+// ciclo, etc. Escrita sin numero, como antes, una opcion cuenta como 1.
+#if defined(STAMPLC_NO_TOF) && ((STAMPLC_NO_TOF + 0) || (0 - STAMPLC_NO_TOF - 1 == 1))
+#define STAMPLC_OPT_NO_TOF
+#endif
+#if defined(STAMPLC_NO_ENV3) && ((STAMPLC_NO_ENV3 + 0) || (0 - STAMPLC_NO_ENV3 - 1 == 1))
+#define STAMPLC_OPT_NO_ENV3
+#endif
+#if defined(STAMPLC_NO_OTA) && ((STAMPLC_NO_OTA + 0) || (0 - STAMPLC_NO_OTA - 1 == 1))
+#define STAMPLC_OPT_NO_OTA
+#endif
+#if defined(STAMPLC_NO_WEB) && ((STAMPLC_NO_WEB + 0) || (0 - STAMPLC_NO_WEB - 1 == 1))
+#define STAMPLC_OPT_NO_WEB
+#endif
+#if defined(STAMPLC_NO_DISPLAY) && ((STAMPLC_NO_DISPLAY + 0) || (0 - STAMPLC_NO_DISPLAY - 1 == 1))
+#define STAMPLC_OPT_NO_DISPLAY
+#endif
+#if defined(STAMPLC_CYCLE_STATS) && ((STAMPLC_CYCLE_STATS + 0) || (0 - STAMPLC_CYCLE_STATS - 1 == 1))
+#define STAMPLC_OPT_CYCLE_STATS
+#endif
+
 // Unit ToF (VL53L0X) en PORT.A: se detecta sola al arrancar y cada pocos segundos.
-// STAMPLC_NO_TOF la quita del firmware.
-#if !defined(STAMPLC_NO_TOF)
+// "STAMPLC_NO_TOF 1" en hals.json la quita del firmware.
+#if !defined(STAMPLC_OPT_NO_TOF)
 #define STAMPLC_TOF
 #include <VL53L0X.h>  // libreria de Pololu
 #endif
 
 // Unit ENV-III (SHT30 + QMP6988) en PORT.A: temperatura, humedad y presion; se detecta sola.
-// STAMPLC_NO_ENV3 la quita del firmware.
-#if !defined(STAMPLC_NO_ENV3)
+// "STAMPLC_NO_ENV3 1" en hals.json la quita del firmware.
+#if !defined(STAMPLC_OPT_NO_ENV3)
 #define STAMPLC_ENV3
 #endif
 #if defined(STAMPLC_TOF) || defined(STAMPLC_ENV3)
@@ -38,15 +60,10 @@
 #include <ETH.h>
 #include <driver/gpio.h>
 #endif
-// Si no, con la libreria WIZnet: proyecto en Ethernet, o en Wi-Fi con Ethernet automatico
-// (MBTCP_WIFI_ETH_AUTO: si al arrancar hay cable, se usa Ethernet).
+// Sin MBETH_ESP_SPI el W5500 no tiene controlador en este HAL
 #if !defined(STAMPLC_ETH_IDF) && \
     (defined(MBTCP_ETHERNET) || (defined(MBTCP_WIFI) && defined(MBTCP_WIFI_ETH_AUTO)))
-#define STAMPLC_W5500
-#include <SPI.h>
-#include <Ethernet.h>  // libreria WIZnet, como M5Stack
-#include <EthernetUdp.h>
-#include <Dns.h>
+#error "StamPLC: Ethernet needs MBETH_ESP_SPI and its pins in the board's define list (hals.json)"
 #endif
 #if !defined(MBTCP_ETHERNET) && defined(MBTCP_WIFI) && defined(MBTCP_WIFI_ETH_AUTO)
 extern bool mbtcp_on_ethernet;  // modbus_tcp.cpp: el arranque eligio Ethernet
@@ -76,12 +93,11 @@ extern "C" {
 }
 
 // OTA: subir el firmware por red con tools/stamplc/upload_ota.py. Solo con el PLC en STOP.
-// La atiende su propia tarea (Wi-Fi, o Ethernet con ETH); con la libreria WIZnet (Ethernet
-// automatico), la tarea del PLC por el W5500 (otaEthPoll).
-// STAMPLC_NO_OTA la quita del firmware.
+// La atiende su propia tarea en el nucleo 0, por Wi-Fi o por Ethernet.
+// "STAMPLC_NO_OTA 1" en hals.json la quita del firmware.
 // Proyecto en Wi-Fi: la contrasena del Wi-Fi. Proyecto solo Ethernet: la contrasena de
 // subida (upload_password en la red del proyecto, que el editor pasa como MBTCP_UPLOAD_PWD).
-#if !defined(STAMPLC_NO_OTA) && ((defined(MBTCP_WIFI) && defined(MBTCP_PWD)) || \
+#if !defined(STAMPLC_OPT_NO_OTA) && ((defined(MBTCP_WIFI) && defined(MBTCP_PWD)) || \
                                  (defined(MBTCP_ETHERNET) && defined(MBTCP_UPLOAD_PWD)))
 #define STAMPLC_OTA
 #if defined(MBTCP_WIFI)
@@ -95,18 +111,14 @@ extern "C" {
 #endif
 // Pagina web de estado en http://IP/, por Wi-Fi o por Ethernet con ETH; con OTA, tambien
 // RUN/STOP, hora y subida con contrasena. La red guardada, el Wi-Fi propio y la busqueda de
-// redes, solo con Wi-Fi (STAMPLC_WEB_WIFI). STAMPLC_NO_WEB la quita.
-#if (defined(MBTCP_WIFI) || defined(STAMPLC_ETH_IDF)) && !defined(STAMPLC_NO_WEB)
+// redes, solo con Wi-Fi (STAMPLC_WEB_WIFI). "STAMPLC_NO_WEB 1" la quita.
+#if (defined(MBTCP_WIFI) || defined(STAMPLC_ETH_IDF)) && !defined(STAMPLC_OPT_NO_WEB)
 #define STAMPLC_WEB
 #endif
 #if defined(STAMPLC_WEB) && defined(MBTCP_WIFI)
 #define STAMPLC_WEB_WIFI
 #endif
-// Por Ethernet, pagina minima (STOP, RUN y subir programa) con la contrasena de la subida
-#if defined(STAMPLC_OTA) && defined(STAMPLC_W5500) && !defined(STAMPLC_NO_WEB)
-#define STAMPLC_WEB_ETH
-#endif
-#if defined(STAMPLC_WEB) || defined(STAMPLC_WEB_ETH)
+#if defined(STAMPLC_WEB)
 extern "C" uint8_t runtime_request_plc_state(uint8_t desired_state);  // RUN/STOP desde la web
 #include <Preferences.h>  // red Wi-Fi guardada desde la web (NVS)
 #endif
@@ -403,10 +415,6 @@ volatile int16_t g_wifi_rssi = 0;  // dBm de la senal Wi-Fi; 0 = sin conexion
 volatile bool g_ap_active = false;  // Wi-Fi propio de configuracion encendido (192.168.4.1)
 char g_ap_name[24] = "";            // "StamPLC-XXXX"
 #endif
-#if defined(STAMPLC_W5500)
-volatile bool     g_eth_link = false;  // cable conectado
-volatile uint32_t g_eth_ip   = 0;      // IP de Ethernet; 0 = sin IP
-#endif
 
 bool i2cReadWord(uint8_t addr, uint8_t reg, uint16_t &out) {
   Wire.beginTransmission(addr);
@@ -554,11 +562,10 @@ void applyRtcSet() {
 }
 
 // --- Hora por NTP, grabada en el RTC en hora local (STAMPLC_TZ) ---
-// Servidores, en este orden y en las dos interfaces: la puerta de enlace (el router; muchos
+// Servidores, en este orden y en las dos redes: la puerta de enlace (el router; muchos
 // dan hora y no hace falta DNS), STAMPLC_NTP_SERVER1 y STAMPLC_NTP_SERVER2. Se pide al
-// conectar y despues cada hora. La grabacion por I2C se hace aqui, en la tarea del PLC.
-//  - Wi-Fi: cliente SNTP del ESP32; el aviso llega desde la tarea de red.
-//  - Ethernet: cliente propio con el UDP del W5500 (ntpEthUpdate), sin bloquear.
+// conectar y despues cada hora con el cliente SNTP del ESP32; el aviso llega desde la tarea
+// de red y la grabacion por I2C se hace aqui, en la tarea del PLC.
 constexpr uint32_t NTP_VALID_MS = 3UL * 3600UL * 1000UL;  // %IX1.5: sincronizada hace < 3 h
 volatile bool g_ntp_new = false;
 bool g_ntp_started = false;
@@ -569,108 +576,8 @@ char g_ntp_gw[16] = "";     // puerta de enlace como texto: el SNTP guarda el pu
 
 void ntpOnSync(struct timeval *) { g_ntp_new = true; }
 
-#if defined(STAMPLC_W5500)
-constexpr uint32_t NTP_ETH_PERIOD_MS = 3600UL * 1000UL;  // como el SNTP del ESP32
-constexpr uint32_t NTP_ETH_RETRY_MS  = 60UL * 1000UL;    // si fallan los tres servidores
-constexpr uint32_t NTP_ETH_WAIT_MS   = 2000;             // espera de respuesta por servidor
-constexpr uint32_t NTP_UNIX_OFFSET   = 2208988800UL;     // 1900 -> 1970
-constexpr uint32_t NTP_MIN_UNIX      = 1704067200UL;     // 2024-01-01: descarta respuestas absurdas
-EthernetUDP g_ntp_udp;
-bool g_ntp_udp_open = false;
-bool g_ntp_tz_set = false;
-uint8_t g_ntp_srv = 0;             // 0 = puerta de enlace, 1 y 2 = por nombre
-IPAddress g_ntp_srv_ip[3];         // IP resuelta de cada nombre (0.0.0.0 = sin resolver)
-bool g_ntp_waiting = false;
-uint32_t g_ntp_sent_ms = 0;
-uint32_t g_ntp_next_ms = 0;
-
-bool ntpEthServerIp(uint8_t i, IPAddress &ip) {
-  const IPAddress none(0, 0, 0, 0);
-  if (i == 0) {
-    ip = Ethernet.gatewayIP();
-    return ip != none;
-  }
-  if (g_ntp_srv_ip[i] != none) {
-    ip = g_ntp_srv_ip[i];
-    return true;
-  }
-  DNSClient dns;  // esta consulta si espera (solo la primera vez o tras un fallo)
-  dns.begin(Ethernet.dnsServerIP());
-  if (dns.getHostByName(i == 1 ? STAMPLC_NTP_SERVER1 : STAMPLC_NTP_SERVER2, ip) != 1) return false;
-  g_ntp_srv_ip[i] = ip;
-  return true;
-}
-
-// Pasa al siguiente servidor; tras el ultimo, vuelve a empezar dentro de un minuto
-void ntpEthNextServer(uint32_t now) {
-  if (++g_ntp_srv > 2) {
-    g_ntp_srv = 0;
-    g_ntp_next_ms = now + NTP_ETH_RETRY_MS;
-  } else {
-    g_ntp_next_ms = now;
-  }
-}
-
-void ntpEthUpdate(uint32_t now) {
-  if (Ethernet.localIP() == IPAddress(0, 0, 0, 0)) return;  // sin IP todavia
-  if (!g_ntp_tz_set) {
-    setenv("TZ", STAMPLC_TZ, 1);
-    tzset();
-    g_ntp_tz_set = true;
-  }
-  if (!g_ntp_udp_open) {
-    g_ntp_udp_open = g_ntp_udp.begin(8123) == 1;
-    if (!g_ntp_udp_open) return;
-  }
-
-  if (g_ntp_waiting) {
-    if (g_ntp_udp.parsePacket() >= 48) {
-      uint8_t b[48];
-      g_ntp_udp.read(b, sizeof(b));
-      g_ntp_waiting = false;
-      const uint32_t secs = (static_cast<uint32_t>(b[40]) << 24) | (static_cast<uint32_t>(b[41]) << 16) |
-                            (static_cast<uint32_t>(b[42]) << 8) | b[43];
-      if (secs >= NTP_UNIX_OFFSET + NTP_MIN_UNIX) {
-        struct timeval tv = {static_cast<time_t>(secs - NTP_UNIX_OFFSET), 0};
-        settimeofday(&tv, nullptr);
-        g_ntp_new = true;
-        g_ntp_srv = 0;  // la proxima vez, otra vez desde la puerta de enlace
-        g_ntp_next_ms = now + NTP_ETH_PERIOD_MS;
-        return;
-      }
-    } else if (now - g_ntp_sent_ms < NTP_ETH_WAIT_MS) {
-      return;  // aun esperando
-    }
-    // Sin respuesta valida: si era un nombre, resolverlo de nuevo la proxima vez
-    g_ntp_waiting = false;
-    if (g_ntp_srv > 0) g_ntp_srv_ip[g_ntp_srv] = IPAddress(0, 0, 0, 0);
-    ntpEthNextServer(now);
-    return;
-  }
-
-  if (static_cast<int32_t>(now - g_ntp_next_ms) < 0) return;
-  IPAddress ip;
-  if (!ntpEthServerIp(g_ntp_srv, ip)) {
-    ntpEthNextServer(now);
-    return;
-  }
-  while (g_ntp_udp.parsePacket() > 0) g_ntp_udp.flush();  // restos de peticiones anteriores
-  uint8_t req[48] = {0};
-  req[0] = 0x1B;  // cliente, NTP v3
-  g_ntp_udp.beginPacket(ip, 123);
-  g_ntp_udp.write(req, sizeof(req));
-  g_ntp_udp.endPacket();
-  g_ntp_sent_ms = now;
-  g_ntp_waiting = true;
-}
-#endif
 
 void ntpUpdate(uint32_t now) {
-#if defined(STAMPLC_W5500)
-  if (netIsEthernet()) {
-    ntpEthUpdate(now);
-  } else
-#endif
   if (!g_ntp_started && netUp()) {
     sntp_set_time_sync_notification_cb(ntpOnSync);
 #if defined(STAMPLC_ETH_IDF)
@@ -1092,14 +999,6 @@ void readSensors() {
     g_cur_ma = static_cast<int16_t>(static_cast<int16_t>(raw) / 4);
   }
   g_wifi_rssi = (WiFi.status() == WL_CONNECTED) ? static_cast<int16_t>(WiFi.RSSI()) : 0;
-#if defined(STAMPLC_W5500)
-  // Aqui (tarea del PLC) y no en la de la pantalla: el W5500 y la pantalla comparten el SPI.
-  // Solo si se usa Ethernet: sin modulo, cada consulta reintenta iniciarlo (0,56 s).
-  if (netIsEthernet()) {
-    g_eth_link = Ethernet.linkStatus() == LinkON;
-    g_eth_ip   = static_cast<uint32_t>(Ethernet.localIP());
-  }
-#endif
   ntpUpdate(now);
   readRtc();
 }
@@ -1110,7 +1009,7 @@ void readSensors() {
 constexpr uint8_t BACKLIGHT_MASK      = 0x80;  // P7
 constexpr int     SD_CS_PIN           = 10;
 constexpr uint32_t DISPLAY_PERIOD_MS  = 500;
-constexpr uint32_t DISPLAY_POLL_MS    = 50;   // sin Ethernet: mirar cambios de IN/OUT
+constexpr uint32_t DISPLAY_POLL_MS    = 50;   // mirar cambios de IN/OUT
 
 constexpr uint16_t COL_BLACK  = 0x0000;
 constexpr uint16_t COL_WHITE  = 0xFFFF;
@@ -1193,11 +1092,7 @@ void drawStatus(LovyanGFX &g) {
   g.setTextDatum(lgfx::textdatum_t::middle_center);
   g.drawString(buf, w / 2 + 6, 10);
 
-#if defined(STAMPLC_W5500)
-  const bool eth        = netIsEthernet();
-  const bool eth_cable  = g_eth_link;
-  const uint32_t eth_ip = g_eth_ip;
-#elif defined(STAMPLC_ETH_IDF)
+#if defined(STAMPLC_ETH_IDF)
   const bool eth        = netIsEthernet();
   const bool eth_cable  = eth && ETH.linkUp();
   const uint32_t eth_ip = eth ? static_cast<uint32_t>(ETH.localIP()) : 0;
@@ -1385,24 +1280,6 @@ void drawStatus(LovyanGFX &g) {
   }
 }
 
-#if defined(STAMPLC_W5500)
-// La pantalla y el W5500 comparten el bus SPI2. Con Ethernet, esta tarea solo pinta en
-// memoria y la imagen la envia la tarea del PLC (displayPushFrame), la misma que usa el
-// W5500, asi nunca coinciden en el bus.
-volatile bool g_frame_ready = false;
-// El PLC ya ha hecho un ciclo: la red esta elegida y, si es Wi-Fi, nadie mas usa el W5500
-volatile bool g_plc_cycled = false;
-#endif
-
-// Sin Ethernet en uso la pantalla la envia esta tarea (nucleo 0): puede redibujar en cuanto
-// cambie una entrada o un rele sin tocar el ciclo del PLC
-static bool displayDirect() {
-#if defined(STAMPLC_W5500)
-  return g_plc_cycled && !netIsEthernet() && !g_frame_ready;
-#else
-  return true;
-#endif
-}
 
 // Espera hasta el siguiente dibujo: DISPLAY_PERIOD_MS, o antes si cambia una entrada o un rele
 // desde los valores que se iban a dibujar. Solo lee dos variables.
@@ -1419,35 +1296,20 @@ void displayTask(void *) {
       vTaskDelay(pdMS_TO_TICKS(DISPLAY_PERIOD_MS));
       continue;
     }
-    if (displayDirect()) {
-      const uint8_t in0 = g_in_bits, out0 = g_out_p0_cache;  // antes de dibujar
-      if (g_canvas != nullptr) {
-        drawStatus(*g_canvas);
-        g_canvas->pushSprite(0, 0);
-      } else {
-        drawStatus(g_display);
-      }
-      displayWaitChange(in0, out0);
-      continue;
-    }
-#if defined(STAMPLC_W5500)
-    if (g_canvas != nullptr && !g_frame_ready) {
+    // Esta tarea (nucleo 0) dibuja y envia la imagen: redibuja en cuanto cambia una entrada
+    // o un rele sin tocar el ciclo del PLC. El SPI lo comparte con el W5500 (lo reparte el
+    // propio bus SPI de Arduino).
+    const uint8_t in0 = g_in_bits, out0 = g_out_p0_cache;  // antes de dibujar
+    if (g_canvas != nullptr) {
       drawStatus(*g_canvas);
-      g_frame_ready = true;
+      g_canvas->pushSprite(0, 0);
+    } else {
+      drawStatus(g_display);
     }
-#endif
-    vTaskDelay(pdMS_TO_TICKS(DISPLAY_PERIOD_MS));
+    displayWaitChange(in0, out0);
   }
 }
 
-#if defined(STAMPLC_W5500)
-// Desde updateOutputBuffers() (tarea del PLC)
-void displayPushFrame() {
-  if (!g_frame_ready) return;
-  if (!g_display_off) g_canvas->pushSprite(0, 0);
-  g_frame_ready = false;
-}
-#endif
 
 // Se llama desde hardwareInit(), despues del reset de G3 (que reinicia tambien la pantalla).
 void displayInit() {
@@ -1647,13 +1509,9 @@ static uint8_t g_ota_salt[16];
 static uint8_t g_ota_key[32];
 static volatile bool g_ota_key_ready = false;  // la calcula otaKeyTask al arrancar
 static uint8_t g_ota_fails = 0;
-static bool g_ota_salt_ready = false;
-// Se llama tras cada trozo recibido (por Ethernet: enviar la imagen de la pantalla, que con
-// Ethernet solo envia la tarea del PLC, la misma que esta atendiendo la subida)
-static void (*g_ota_tick)() = nullptr;
 
 // La clave K (PBKDF2, casi un segundo de calculo) se calcula al arrancar en una tarea del
-// nucleo 0, asi nunca se calcula dentro del ciclo del PLC (pagina por Ethernet)
+// nucleo 0, asi la primera peticion no tiene que esperarla entera
 static void otaKeyTask(void *) {
   otaPbkdf2(STAMPLC_OTA_PWD, g_ota_salt, sizeof(g_ota_salt), OTA_ITERATIONS, g_ota_key);
   g_ota_key_ready = true;
@@ -1773,7 +1631,6 @@ template <class C> static void otaSession(C &c, const char *password) {
     if (Update.write(buf, n) != n) { st = OTA_ERR_FLASH; break; }
     done += n;
     g_ota_pct = (int8_t)((uint64_t)done * 100 / size);
-    if (g_ota_tick != nullptr) g_ota_tick();
   }
 
   if (st == OTA_OK) {
@@ -1802,9 +1659,6 @@ void otaTask(void *) {
   bool listening = false;
   for (;;) {
     bool can = netUp() && otaPlcStopped();
-#if defined(STAMPLC_W5500)
-    if (netIsEthernet()) can = false;
-#endif
     if (can && !listening) {
       server.begin();
       listening = true;
@@ -1838,33 +1692,12 @@ void otaStartTask() {
   uint8_t h[32];
   otaShaEnd(s, h);
   memcpy(g_ota_salt, h, sizeof(g_ota_salt));
-  g_ota_salt_ready = true;
   xTaskCreatePinnedToCore(otaKeyTask, "stamplc_key", 6144, nullptr, 1, nullptr, 0);
 #if defined(MBTCP_WIFI) || defined(STAMPLC_ETH_IDF)
   xTaskCreatePinnedToCore(otaTask, "stamplc_ota", 8192, nullptr, 1, nullptr, 0);
 #endif
 }
 
-#if defined(STAMPLC_W5500)
-// Subida por Ethernet. Desde updateOutputBuffers(): la tarea del PLC es la unica que usa el
-// W5500 (comparte el bus SPI con la pantalla). En RUN no hace nada; en STOP, con el
-// programa parado, atiende la sesion entera (unos segundos) y al acabar bien reinicia.
-static void otaEthPoll() {
-  if (!g_ota_salt_ready || !netIsEthernet() || !otaPlcStopped()) return;
-  static EthernetServer server(OTA_PORT);
-  static bool listening = false;
-  if (!listening) {
-    server.begin();
-    listening = true;
-  }
-  EthernetClient client = server.accept();
-  if (!client) return;
-  g_ota_tick = displayPushFrame;
-  otaSession(client, STAMPLC_OTA_PWD);
-  g_ota_tick = nullptr;
-  client.stop();
-}
-#endif
 #endif
 
 // --- Pagina web de estado ---
@@ -1881,13 +1714,13 @@ static void otaEthPoll() {
 // Wi-Fi propio "StamPLC-XXXX" (192.168.4.1, clave = la de la placa) para configurar la red desde
 // cero: con B mantenido 2 s al encender, o solo si en 5 minutos no hay conexion a ninguna red.
 // La contrasena no viaja y cada nonce vale una vez y 30 s. Servidor HTTP minimo propio en el
-// nucleo 0 (como el OTA), solo por Wi-Fi (no sobre el W5500). STAMPLC_NO_WEB la quita.
-#if defined(STAMPLC_WEB) || defined(STAMPLC_WEB_ETH)
+// nucleo 0 (como el OTA), por Wi-Fi o por Ethernet. "STAMPLC_NO_WEB 1" la quita.
+#if defined(STAMPLC_WEB)
 constexpr uint16_t WEB_PORT = 80;
 constexpr uint32_t WEB_REQ_TIMEOUT_MS = 1000;
 
-// La pagina se envia en partes: WEB_JS (contrasena, RUN/STOP y subida) la comparten la
-// pagina completa (Wi-Fi) y la minima (Ethernet)
+// La pagina se envia en partes (WEB_PAGE_A, WEB_JS con la contrasena, RUN/STOP y subida, y
+// WEB_PAGE_B), sin copiarla entera en memoria
 #if defined(STAMPLC_WEB)
 const char WEB_PAGE_A[] = R"HTML(<!DOCTYPE html>
 <html lang="es"><head><meta charset="utf-8">
@@ -2368,10 +2201,8 @@ void applyWebRtcSet() {
 static uint8_t g_web_nonce[16];
 static uint32_t g_web_nonce_ms = 0;
 static bool g_web_nonce_ok = false;
-// Cuanto esperar a la clave si aun se esta calculando: la tarea web espera; la tarea del PLC
-// (pagina por Ethernet) no, contesta "espera"
+// Cuanto espera la tarea web a la clave si aun se esta calculando; si no llega, "espera"
 constexpr uint32_t WEB_KEY_WAIT_MS = 3000;
-static uint32_t g_web_wait_ms = WEB_KEY_WAIT_MS;
 
 static bool webCtrlAvailable() { return strlen(STAMPLC_OTA_PWD) >= 8; }
 
@@ -2699,7 +2530,7 @@ static bool webAuth(WiFiClient &c, const uint8_t nonce[16], const uint8_t tag[32
                      otaEqual(nonce, g_web_nonce, 16);
   g_web_nonce_ok = false;
   if (!fresh) { webSendError(c, "reto"); return false; }
-  if (!otaKeyWait(g_web_wait_ms)) { webSendError(c, "espera"); return false; }
+  if (!otaKeyWait(WEB_KEY_WAIT_MS)) { webSendError(c, "espera"); return false; }
   otaHmacKey(key, g_ota_key, sizeof(g_ota_key));
   uint8_t expect[32];
   otaHmac(key, (const uint8_t *)"WEB", 3, nonce, 16, (const uint8_t *)signed_text, strlen(signed_text),
@@ -2828,7 +2659,7 @@ static void webCommand(C &c, const char *query) {
   g_web_nonce_ok = false;
   if (!fresh) { webSendError(c, "reto"); return; }
 
-  if (!otaKeyWait(g_web_wait_ms)) { webSendError(c, "espera"); return; }  // misma clave que el OTA
+  if (!otaKeyWait(WEB_KEY_WAIT_MS)) { webSendError(c, "espera"); return; }  // misma clave que el OTA
   OtaHmacKey key;
   otaHmacKey(key, g_ota_key, sizeof(g_ota_key));
   uint8_t expect[32];
@@ -2898,7 +2729,7 @@ static void webFwStart(C &c, const char *query) {
   g_web_nonce_ok = false;
   if (!fresh) { webSendError(c, "reto"); return; }
 
-  if (!otaKeyWait(g_web_wait_ms)) { webSendError(c, "espera"); return; }
+  if (!otaKeyWait(WEB_KEY_WAIT_MS)) { webSendError(c, "espera"); return; }
   OtaHmacKey key;
   otaHmacKey(key, g_ota_key, sizeof(g_ota_key));
   char signed_cmd[88];  // "fw:" + tamano + ":" + sha en hexadecimal, como lo firma la pagina
@@ -2969,7 +2800,6 @@ static void webFwData(C &c) {
     if (Update.write(buf, n) != n) { err = "flash"; break; }
     done += n;
     g_ota_pct = (int8_t)((uint64_t)done * 100 / g_fw_size);
-    if (g_ota_tick != nullptr) g_ota_tick();
   }
   if (!err) {
     uint8_t got[32];
@@ -3001,9 +2831,6 @@ void webTask(void *) {
     bool can = netUp();
 #if defined(STAMPLC_WEB_WIFI) && defined(STAMPLC_OTA)
     if (g_ap_active) can = true;
-#endif
-#if defined(STAMPLC_W5500)
-    if (netIsEthernet()) can = false;
 #endif
     if (can && !listening) {
       server.begin();
@@ -3070,155 +2897,6 @@ void webStartTask() {
 }
 #endif  // STAMPLC_WEB
 
-#if defined(STAMPLC_WEB_ETH)
-// Pagina minima por Ethernet: contrasena, STOP/RUN y subir programa. Sin estado ni refresco.
-const char WEB_MIN_A[] = R"HTML(<!DOCTYPE html>
-<html lang="es"><head><meta charset="utf-8">
-<meta name="viewport" content="width=device-width,initial-scale=1">
-<link rel="icon" href="data:,">
-<title>StamPLC</title>
-<style>
-body{font-family:system-ui,sans-serif;margin:0;background:#111;color:#eee}
-header{padding:10px 14px;background:#222}h1{font-size:18px;margin:0}
-main{padding:10px 14px;max-width:560px}
-section{background:#1b1b1b;border-radius:8px;padding:10px 12px;margin:10px 0}
-.row{display:flex;flex-wrap:wrap;gap:8px}
-input{flex:1;min-width:150px;padding:8px;border-radius:6px;border:1px solid #555;background:#111;color:#eee;font-size:15px}
-.b{padding:8px 16px;border:0;border-radius:6px;color:#fff;font-weight:700;font-size:15px;cursor:pointer}
-.RUN{background:#2e7d32}.STOP{background:#c62828}.HORA{background:#1565c0}
-#msg{margin:8px 0 0;min-height:1em}.off{color:#777}
-</style></head><body>
-<header><h1>StamPLC &middot; Ethernet</h1></header>
-<main><section><div class="row">
-<input id="pw" type="password" placeholder="Contrase&ntilde;a de la placa" autocomplete="current-password">
-<button class="b RUN" onclick="cmd('run')">RUN</button><button class="b STOP" onclick="cmd('stop')">STOP</button>
-</div>
-<div class="row" style="margin-top:10px"><input id="fw" type="file" accept=".bin">
-<button class="b HORA" onclick="fwup()">Subir programa</button></div>
-<p id="msg"></p>
-<p class="off">Para subir un programa: STOP y despu&eacute;s Subir programa (el .bin que compila el editor).
-La contrase&ntilde;a es la del Wi-Fi del proyecto o, en un proyecto solo Ethernet, la contrase&ntilde;a de subida.</p>
-</section></main>
-<script>
-)HTML";
-const char WEB_MIN_B[] = R"HTML(</script></body></html>
-)HTML";
-
-// Cliente que entrega primero lo que ya se leyo de mas tras las cabeceras (el principio del
-// cuerpo de POST /firmware) y luego sigue leyendo del W5500
-struct WebEthClient {
-  EthernetClient &c;
-  const uint8_t *pre;
-  size_t pre_n;
-  int available() { return static_cast<int>(pre_n) + c.available(); }
-  int read(uint8_t *b, size_t n) {
-    if (pre_n > 0) {
-      const size_t k = n < pre_n ? n : pre_n;
-      memcpy(b, pre, k);
-      pre += k;
-      pre_n -= k;
-      return static_cast<int>(k);
-    }
-    return c.read(b, n);
-  }
-  bool connected() { return pre_n > 0 || c.connected(); }
-  size_t write(const uint8_t *b, size_t n) { return c.write(b, n); }
-  void flush() { c.flush(); }
-};
-
-// La tarea del PLC atiende la pagina sin esperar nunca: en cada ciclo lee lo que haya llegado
-// (como mucho WEB_ETH_READ bytes) y contesta cuando la peticion esta completa. En RUN solo
-// contesta la pagina, el reto y las ordenes; la subida exige STOP (webFwStart y webFwData).
-constexpr uint32_t WEB_ETH_REQ_MS = 2000;  // peticion sin terminar en 2 s: se cierra
-constexpr size_t WEB_ETH_READ = 256;
-static void webEthPoll() {
-  if (!g_ota_salt_ready || !netIsEthernet()) return;
-  static EthernetServer server(WEB_PORT);
-  static bool listening = false;
-  static EthernetClient c;
-  static bool busy = false;
-  static uint32_t t0 = 0;
-  static char line[512];
-  static size_t len = 0;
-  static bool first_done = false;
-  static uint8_t blank = 0;
-  static uint8_t buf[WEB_ETH_READ];
-  if (!listening) {
-    server.begin();
-    listening = true;
-  }
-  webFwExpire();
-  if (!busy) {
-    c = server.accept();
-    if (!c) return;
-    busy = true;
-    t0 = millis();
-    len = 0;
-    first_done = false;
-    blank = 0;
-  }
-  bool done = false;
-  size_t got = 0, used = 0;
-  const int avail = c.available();
-  if (avail > 0) {
-    const int r = c.read(buf, static_cast<size_t>(avail) < sizeof(buf) ? static_cast<size_t>(avail) : sizeof(buf));
-    got = r > 0 ? static_cast<size_t>(r) : 0;
-    while (used < got && !done) {
-      const char ch = static_cast<char>(buf[used++]);
-      if (!first_done) {
-        if (ch == '\n') {
-          line[len] = '\0';
-          first_done = true;
-        } else if (ch != '\r' && len < sizeof(line) - 1) {
-          line[len++] = ch;
-        }
-      }
-      blank = (ch == '\r' || ch == '\n') ? blank + 1 : 0;
-      if (first_done && blank >= 4) done = true;
-    }
-  }
-  if (!done) {
-    if (!c.connected() || millis() - t0 > WEB_ETH_REQ_MS) {
-      c.setConnectionTimeout(20);
-      c.stop();
-      busy = false;
-    }
-    return;
-  }
-  busy = false;
-  WebEthClient w{c, buf + used, got - used};
-  char path[32], query[448];
-  bool post = false;
-  const bool stopped = otaPlcStopped();
-  if (webParseLine(line, path, sizeof(path), query, sizeof(query), post)) {
-    g_web_wait_ms = 0;  // en la tarea del PLC no se espera a la clave
-    if (post) {
-      if (strcmp(path, "/firmware") == 0) {
-        g_ota_tick = displayPushFrame;  // la pantalla la envia esta misma tarea
-        webFwData(w);                   // en RUN contesta "run" sin leer nada
-        g_ota_tick = nullptr;
-      } else {
-        webSend(w, "404 Not Found", "text/plain", "No encontrado", 13);
-      }
-    } else if (strcmp(path, "/") == 0) {
-      const char *const parts[] = {WEB_MIN_A, WEB_JS, WEB_MIN_B};
-      webSendParts(w, "200 OK", "text/html; charset=utf-8", parts, 3);
-    } else if (strcmp(path, "/reto") == 0) {
-      webSendChallenge(w);
-    } else if (strcmp(path, "/mando") == 0) {
-      webCommand(w, query);
-    } else if (strcmp(path, "/fwinicio") == 0) {
-      webFwStart(w, query);
-    } else {
-      webSend(w, "404 Not Found", "text/plain", "No encontrado", 13);
-    }
-    g_web_wait_ms = WEB_KEY_WAIT_MS;
-  }
-  c.flush();
-  if (!stopped) c.setConnectionTimeout(20);  // en RUN no se espera a que el navegador cierre
-  c.stop();
-}
-#endif
 #endif
 } // namespace
 
@@ -3289,7 +2967,7 @@ void hardwareInit() {
   digitalWrite(STAMPLC_IOEXP_RST, HIGH);
   delay(64);
 
-#if !defined(STAMPLC_NO_DISPLAY)
+#if !defined(STAMPLC_OPT_NO_DISPLAY)
   displayInit();
 #endif
 #if defined(STAMPLC_ETH_IDF)
@@ -3297,14 +2975,6 @@ void hardwareInit() {
   w5500SoftReset();
 #endif
 
-#if defined(STAMPLC_W5500)
-  // W5500 en el StamPLC-Bus (CS G11), en el bus SPI de la pantalla (SCK G7, MISO G9,
-  // MOSI G8), como el StamPLC PoE de M5Stack, con la libreria WIZnet. Sin RST ni INT.
-  // La pantalla ya inicio este mismo SPI de Arduino (SPI.begin() entonces no hace nada).
-  // El firmware hace despues Ethernet.begin() con la MAC y la IP del proyecto.
-  SPI.begin(7, 9, 8, -1);
-  Ethernet.init(11);
-#endif
 
   // RS485 (conector PWR-485): RX G39, TX G0. La direccion (G46) la maneja el firmware
   // con MBSERIAL_TXPIN. Se fija aqui porque el firmware abre Serial1 sin indicar pines.
@@ -3359,7 +3029,7 @@ void hardwareInit() {
   netCfgRescueCheck();  // A y C pulsados al encender: se borra la red guardada desde la web
 #endif
 
-#if !defined(STAMPLC_NO_DISPLAY)
+#if !defined(STAMPLC_OPT_NO_DISPLAY)
   displayStartTask();
 #endif
 #if defined(STAMPLC_OTA)
@@ -3450,23 +3120,52 @@ void updateInputBuffers() {
   setInputWord(5, static_cast<IEC_UINT>(g_wifi_rssi));
 }
 
+// Medida del ciclo del PLC: "STAMPLC_CYCLE_STATS 1" en el define de hals.json (viene a 0,
+// apagada). El tiempo entre dos llamadas a updateOutputBuffers(); cada 5 s, por USB: minimo,
+// media, maximo y cuantas pasaron de STAMPLC_CYCLE_LONG_MS.
+#if defined(STAMPLC_OPT_CYCLE_STATS)
+#ifndef STAMPLC_CYCLE_LONG_MS
+#define STAMPLC_CYCLE_LONG_MS 25
+#endif
+static void cycleStats() {
+  static uint32_t last = 0, t0 = 0, n = 0, mn = UINT32_MAX, mx = 0, longs = 0;
+  static uint64_t sum = 0;
+  const uint32_t now = micros();
+  if (last != 0) {
+    const uint32_t d = now - last;
+    ++n;
+    sum += d;
+    if (d < mn) mn = d;
+    if (d > mx) mx = d;
+    if (d > STAMPLC_CYCLE_LONG_MS * 1000UL) ++longs;
+  } else {
+    t0 = now;
+  }
+  last = now;
+  if (n > 0 && now - t0 >= 5000000UL) {
+    Serial.printf("[CICLO] min %.1f ms  media %.1f ms  max %.1f ms  largos (> %d ms) %lu\n",
+                  mn / 1000.0, sum / 1000.0 / n, mx / 1000.0, STAMPLC_CYCLE_LONG_MS,
+                  static_cast<unsigned long>(longs));
+    t0 = now;
+    n = 0;
+    sum = 0;
+    mn = UINT32_MAX;
+    mx = 0;
+    longs = 0;
+  }
+}
+#endif
+
 void updateOutputBuffers() {
+#if defined(STAMPLC_OPT_CYCLE_STATS)
+  cycleStats();
+#endif
   updateRelays();
   updateLed();
   const IEC_UINT *const page = outputWord(2);
   g_disp_sel = (page != nullptr && *page <= 255) ? static_cast<uint8_t>(*page) : 0;
   applyRtcSet();
-#if (defined(STAMPLC_WEB) || defined(STAMPLC_WEB_ETH)) && defined(STAMPLC_OTA)
+#if defined(STAMPLC_WEB) && defined(STAMPLC_OTA)
   applyWebRtcSet();  // hora pedida desde la pagina web
-#endif
-#if defined(STAMPLC_W5500)
-  displayPushFrame();
-  g_plc_cycled = true;
-#endif
-#if defined(STAMPLC_W5500) && defined(STAMPLC_OTA)
-  otaEthPoll();  // solo actua en STOP y con Ethernet en uso
-#endif
-#if defined(STAMPLC_WEB_ETH)
-  webEthPoll();  // pagina minima por Ethernet; nunca espera
 #endif
 }

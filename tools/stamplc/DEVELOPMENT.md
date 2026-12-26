@@ -20,7 +20,7 @@ Working notes for whoever continues the M5Stack StamPLC support in this fork (br
    display, OTA) runs non-blocking or in its own FreeRTOS task on core 0.
 6. **Optional hardware costs nothing when absent:** detected automatically when it is safe
    (I2C on PORT.A), or compiled in only when its pin-mapping rows exist (PORT.C, which drives
-   a pin high), and always with a `STAMPLC_NO_*` define to leave it out.
+   a pin high), and always with a `STAMPLC_NO_*` switch (0/1 in `hals.json`) to leave it out.
 7. **No secrets in the fork.** The Wi-Fi password lives only in the private project
    (`devices/configuration.json`) and in the firmware built from it.
 
@@ -189,20 +189,32 @@ by the analog outputs), hence 38, 39 and 43. Next free: `%IX2.1`, `%IW11`, `%QW3
 `STAMPLC_NTP_SERVER1` / `STAMPLC_NTP_SERVER2` (after the gateway; default `pool.ntp.org`,
 `time.google.com`), `STAMPLC_1WIRE_PIN` (5) / `STAMPLC_1WIRE_PWR_PIN` (`-1` = no pin
 powers the probe; `4` = G4 driven high to power it),
-`STAMPLC_NO_DISPLAY`, `STAMPLC_NO_OTA`, `STAMPLC_NO_TOF`, `STAMPLC_NO_ENV3`, `STAMPLC_NO_WEB`.
+`MBETH_ESP_SPI` and its pins (W5500 on the ESP32 ETH driver; Ethernet without it is a
+compile error). Switches written as `"NAME 0"` (all at 0): `STAMPLC_NO_DISPLAY`,
+`STAMPLC_NO_OTA`, `STAMPLC_NO_TOF`, `STAMPLC_NO_ENV3`, `STAMPLC_NO_WEB`, `STAMPLC_CYCLE_STATS`
+(+ `STAMPLC_CYCLE_LONG_MS`, 25). The HAL turns each into `STAMPLC_OPT_*` with
+`defined(X) && ((X + 0) || (0 - X - 1 == 1))`: 1 = on, 0 = off, no value = on (older lines).
 
 ## Pending
 
-- W5500 through the ESP32 ETH driver, stage 3: remove from the HAL what only the WIZnet
-  library needed (`STAMPLC_W5500`: minimal page, `otaEthPoll`, NTP over the W5500, frame
-  pushed from the PLC task; the StamPLC no longer compiles it) and keep the scan-time
-  measure as an option. Not tested: Ethernet-only with the cable plugged in after
-  start-up; automatic mode with no W5500 on the bus.
+- Not tested: Ethernet-only with the cable plugged in after start-up; automatic mode with
+  no W5500 on the bus.
+- `tools/stamplc/set_pins.py`: write the StamPLC pin mapping into a project (keeping aliases).
+- Status page refresh every 0.25 s.
 - Modbus master over RS485, CAN, microSD.
 
 ## Last state
 
-Last module: status page with tabs (*Estado*, *Control*, *Red Wi-Fi*) and responsive layout.
+Last module: W5500 through the ESP32 core's ETH driver, stage 3 (cleanup). Removed from the
+HAL everything under `STAMPLC_W5500` / `STAMPLC_WEB_ETH` (WIZnet library: minimal page and
+`webEthPoll`, `otaEthPoll`, NTP over the W5500, link polling and frame pushed from the PLC
+task, `g_ota_tick`, `g_web_wait_ms`); the display task always draws and pushes. `#error` if
+Ethernet is used without `MBETH_ESP_SPI`. Build switches 0/1 in `hals.json` (see Options),
+with the new optional scan measure `STAMPLC_CYCLE_STATS`. Tested on the board: compile, Wi-Fi
+project without cable (display, page, STOP/RUN) and with cable (`Eth`, page without the
+Wi-Fi tab, STOP/RUN). Measured over Ethernet: `/estado.json` answers in 50-90 ms.
+
+Before that: status page with tabs (*Estado*, *Control*, *Red Wi-Fi*) and responsive layout.
 Only the HTML, CSS and JavaScript of `WEB_PAGE_A`/`WEB_PAGE_B` change: `<nav>` with three
 buttons, each group of sections in a `.pane` (`p_est`, `p_ctl`, `p_red`); `tab()` shows one
 and keeps it in `localStorage` (`stamplc_tab`, in try/catch); `nored()` hides the Wi-Fi tab
