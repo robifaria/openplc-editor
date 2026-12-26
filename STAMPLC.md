@@ -31,6 +31,7 @@ This fork of [OpenPLC Editor](https://github.com/Autonomy-Logic/openplc-editor) 
 | RUN / STOP from the editor (Start/Stop PLC) or over Modbus, shown on the display | ✅ tested |
 | Secure program upload over the network (OTA), Wi-Fi or Ethernet, only in STOP | ✅ tested |
 | Status page in the browser over Wi-Fi, with RUN/STOP, clock setting, program upload and Wi-Fi network setup protected by password | ✅ tested |
+| Minimal page over Ethernet: RUN/STOP and program upload, protected by password | ✅ tested |
 | Unit ToF distance sensor (VL53L0X) on PORT.A, detected automatically, hot-pluggable | ✅ tested |
 | Display bottom line selectable from the program or Modbus (`%QW2`) | ✅ tested |
 | Unit ENV-III (temperature, humidity, pressure) on PORT.A, detected automatically, hot-pluggable, together with the Unit ToF | ✅ tested |
@@ -572,9 +573,19 @@ The data comes from `http://IP/estado.json`, which other programs can read too:
 `ota` is -1 or the upload percentage; `on` = the sensor is enabled (DS18B20) or detected
 (ToF), `ok` = valid reading.
 
-The server runs in its own task on core 0, so the PLC scan is not slowed down, and only
-over Wi-Fi (not over the W5500). To leave it out of the firmware, add `STAMPLC_NO_WEB` to
-the board's `define` list in `hals.json`.
+The server runs in its own task on core 0, so the PLC scan is not slowed down.
+
+**Over Ethernet** the same address opens a **minimal page**: password, *RUN*, *STOP* and
+*Subir programa*, with no status and no refresh. The password is the project's Wi-Fi
+password, or the upload password on an Ethernet project. Over Ethernet the page is served
+by the PLC task itself (the W5500 shares its bus with the display, so only that task uses
+it), and it never makes the PLC wait: each scan it reads what has arrived and answers once
+the request is complete. In RUN it only answers opening the page and RUN/STOP (opening it
+lengthens that scan by a few milliseconds); the upload needs STOP. An unfinished request
+is dropped after 2 s.
+
+To leave both pages out of the firmware, add `STAMPLC_NO_WEB` to the board's `define`
+list in `hals.json`.
 
 ## RUN / STOP and upload over the network (OTA)
 
@@ -617,9 +628,10 @@ uses the W5500; it is free because the program is stopped, and in RUN it only ch
 state. When the upload is complete and checked, the board restarts with the new program,
 in RUN. If it is interrupted, the old program stays.
 
-The first firmware with OTA has to be uploaded by USB, and so does the first one after
-changing the password or switching between Wi-Fi and Ethernet (the board checks the
-password its current firmware carries). From then on, from the status page
+The first firmware with OTA has to be uploaded by USB. The board checks the password its
+current firmware carries: after changing the password or switching between Wi-Fi and
+Ethernet, the first upload goes from the page with the old password, or by USB
+(`upload_ota.py` reads the project's new password). From then on, from the status page
 (*Subir programa*, see [Status page in the browser](#status-page-in-the-browser)) or with
 the script:
 
@@ -791,7 +803,7 @@ the SPI bus (CS G10, kept high). The backlight is P7 of the PI4IOE5V6408 (active
 | File | Purpose |
 |---|---|
 | `src/backend/shared/firmware/hals.json` | Board entry `M5Stack StamPLC` (core `esp32:esp32`, FQBN options `CDCOnBoot=cdc`, `USBMode=hwcdc`, `FlashSize=8M`, `PartitionScheme=default_8MB`); UARTs `Serial` and `Serial1`, RS485 enable pin `Serial1: 46`; network interfaces `Wi-Fi` and `Ethernet`; time zone `STAMPLC_TZ`; automatic Ethernet `MBTCP_WIFI_ETH_AUTO` |
-| `resources/sources/hal/stamplc.cpp` | Hardware layer over I2C: AW9523B (inputs, relays), PI4IOE5V6408 (buttons, RGB LED), LM75B and INA226 (sensors), RX8130CE (RTC and backup charging, NTP sync over Wi-Fi or the W5500), DS18B20 on PORT.C, Unit ToF (VL53L0X) and Unit ENV-III (SHT30, QMP6988) on PORT.A detected automatically, ST7789V2 status display (M5GFX) with the RUN/STOP state and a selectable bottom line; secure OTA over Wi-Fi or the W5500 (Wi-Fi password, or `MBTCP_UPLOAD_PWD` on Ethernet projects; own protocol: challenge-response, encrypted transfer, SHA-256 check; only in STOP); status page in the browser over Wi-Fi (HTTP port 80, `/` and `/estado.json`; RUN/STOP, RTC setting, program upload and Wi-Fi network setup with the Wi-Fi password through `/reto`, `/mando`, `/fwinicio`, `POST /firmware` and `/red`; network stored in NVS, A + C rescue at power-up; own access point `StamPLC-XXXX` at 192.168.4.1 with B at power-up or after 5 min without a network, `/redes` scan); RS485 pins of `Serial1`; W5500 on the StamPLC-Bus (chip select, link state; with Ethernet the display image is sent from the PLC task so it never meets the W5500 on the bus) |
+| `resources/sources/hal/stamplc.cpp` | Hardware layer over I2C: AW9523B (inputs, relays), PI4IOE5V6408 (buttons, RGB LED), LM75B and INA226 (sensors), RX8130CE (RTC and backup charging, NTP sync over Wi-Fi or the W5500), DS18B20 on PORT.C, Unit ToF (VL53L0X) and Unit ENV-III (SHT30, QMP6988) on PORT.A detected automatically, ST7789V2 status display (M5GFX) with the RUN/STOP state and a selectable bottom line; secure OTA over Wi-Fi or the W5500 (Wi-Fi password, or `MBTCP_UPLOAD_PWD` on Ethernet projects; own protocol: challenge-response, encrypted transfer, SHA-256 check; only in STOP); minimal page over Ethernet served from the PLC task without waiting (`/`, `/reto`, `/mando`, `/fwinicio`, `POST /firmware`); status page in the browser over Wi-Fi (HTTP port 80, `/` and `/estado.json`; RUN/STOP, RTC setting, program upload and Wi-Fi network setup with the Wi-Fi password through `/reto`, `/mando`, `/fwinicio`, `POST /firmware` and `/red`; network stored in NVS, A + C rescue at power-up; own access point `StamPLC-XXXX` at 192.168.4.1 with B at power-up or after 5 min without a network, `/redes` scan); RS485 pins of `Serial1`; W5500 on the StamPLC-Bus (chip select, link state; with Ethernet the display image is sent from the PLC task so it never meets the W5500 on the bus) |
 | `src/backend/shared/packages/arduino-dependencies.ts` | Adds `M5GFX@0.3.1` and `VL53L0X@1.3.1` to the libraries the editor installs at startup |
 | `resources/sources/Baremetal/modbus_tcp.h` | Board option `MBTCP_WIFI_ETH_AUTO`: builds Wi-Fi and the WIZnet Ethernet library together (generic boards only) |
 | `resources/sources/Baremetal/modbus_tcp.cpp` | With `MBTCP_WIFI_ETH_AUTO`: at start-up use the SPI Ethernet module if it has a cable, otherwise Wi-Fi; the Modbus TCP server listens on the one chosen. Fix for any ESP32 board with an SPI Ethernet module: with no MAC in the project, use one derived from the chip's factory MAC instead of an invalid one (with which DHCP never answers). Weak hook `mbtcp_wifi_begin_override()`: a board can start Wi-Fi with a network it stores itself (the StamPLC's web page); other boards keep the compiled network |

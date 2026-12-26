@@ -95,6 +95,17 @@ Firmware size with everything: about 1.11 MB of 3.3 MB (`default_8MB`, two OTA s
   owns the W5500; `g_ota_tick` pushes the display frame during the session). The protocol is described in
   the HAL. Crypto (SHA-256, HMAC, PBKDF2) is implemented in the HAL because the mbedTLS API
   changes between core versions; keep it byte-compatible with `upload_ota.py`.
+- **Key K:** `otaKeyTask` derives it at start-up on core 0 (PBKDF2, about a second), so it
+  is never derived inside the PLC scan; `otaKeyWait(ms)` waits for it (the web task 3 s,
+  the PLC task 0 ms: it answers `espera`).
+- **Minimal page over Ethernet** (`STAMPLC_WEB_ETH`: OTA and W5500): `webEthPoll()` from
+  `updateOutputBuffers()`, only with Ethernet in use. Never waits: each scan it reads at most
+  256 bytes and answers when the headers are complete; bytes read past them are handed to
+  `webFwData` through `WebEthClient`. Unfinished request: closed after 2 s; in RUN the
+  socket is closed with `setConnectionTimeout(20)` instead of waiting up to 1 s. The page
+  is `WEB_MIN_A` + `WEB_JS` + `WEB_MIN_B` (about 8 KB); `WEB_JS` (crypto, `cmd`, `fwup`) is
+  shared with the Wi-Fi page (`WEB_PAGE_A` + `WEB_JS` + `WEB_PAGE_B`, sent by
+  `webSendParts`). The handlers are templates on the client type.
 - **Web RUN/STOP and clock:** `GET /reto` returns the OTA salt and a 16-byte nonce (one use,
   30 s); `GET /mando?c=run|stop|hora[&v=VALUE]&n=NONCE&t=HMAC(K, "WEB" | nonce | command)`
   with the OTA key K, where command is `c`, or `c:v` with a value (`hora:` + seconds since
@@ -180,13 +191,21 @@ powers the probe; `4` = G4 driven high to power it),
 
 ## Pending
 
-- Status page over Ethernet (today only over Wi-Fi); in RUN it must not lengthen the PLC
-  cycle, e.g. serve it only in STOP.
+- Full status page over Ethernet without touching the PLC scan: the W5500 through the
+  ESP-IDF driver (lwIP, core 0) instead of the Arduino `Ethernet` library. Check first
+  that it works without the INT pin, and the bus sharing with the display.
 - Modbus master over RS485, CAN, microSD.
 
 ## Last state
 
-Last module: program upload (OTA) over Ethernet. `otaEthPoll()`, called from
+Last module: minimal page over Ethernet (password, RUN, STOP, *Subir programa*). The key
+is now derived at start-up (`otaKeyTask`). Tested on the board, W5500 on router port 3:
+Wi-Fi project started on Ethernet (STOP in RUN, upload from the page, wrong password
+rejected, RUN); the Wi-Fi page over Wi-Fi unchanged (full page, refresh, STOP, RUN);
+Ethernet project with fixed IP and upload password (compiles, STOP, upload, RUN); and the
+Wi-Fi project uploaded back from the Ethernet page with the upload password.
+
+Before that: program upload (OTA) over Ethernet. `otaEthPoll()`, called from
 `updateOutputBuffers()`, does nothing unless the PLC is in STOP and Ethernet is in use;
 then it listens on 3232 with an `EthernetServer` (`accept()`, because the board speaks
 first) and runs the same `otaSession()`. Wi-Fi projects use the Wi-Fi password (also when

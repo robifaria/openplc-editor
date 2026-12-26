@@ -78,7 +78,11 @@ extern "C" {
 #if defined(MBTCP_WIFI) && !defined(STAMPLC_NO_WEB)
 #define STAMPLC_WEB
 #endif
-#if defined(STAMPLC_WEB)
+// Por Ethernet, pagina minima (STOP, RUN y subir programa) con la contrasena de la subida
+#if defined(STAMPLC_OTA) && defined(STAMPLC_W5500) && !defined(STAMPLC_NO_WEB)
+#define STAMPLC_WEB_ETH
+#endif
+#if defined(STAMPLC_WEB) || defined(STAMPLC_WEB_ETH)
 extern "C" uint8_t runtime_request_plc_state(uint8_t desired_state);  // RUN/STOP desde la web
 #include <Preferences.h>  // red Wi-Fi guardada desde la web (NVS)
 #endif
@@ -1599,12 +1603,30 @@ enum : uint8_t {
 
 static uint8_t g_ota_salt[16];
 static uint8_t g_ota_key[32];
-static bool g_ota_key_ready = false;
+static volatile bool g_ota_key_ready = false;  // la calcula otaKeyTask al arrancar
 static uint8_t g_ota_fails = 0;
 static bool g_ota_salt_ready = false;
 // Se llama tras cada trozo recibido (por Ethernet: enviar la imagen de la pantalla, que con
 // Ethernet solo envia la tarea del PLC, la misma que esta atendiendo la subida)
 static void (*g_ota_tick)() = nullptr;
+
+// La clave K (PBKDF2, casi un segundo de calculo) se calcula al arrancar en una tarea del
+// nucleo 0, asi nunca se calcula dentro del ciclo del PLC (pagina por Ethernet)
+static void otaKeyTask(void *) {
+  otaPbkdf2(STAMPLC_OTA_PWD, g_ota_salt, sizeof(g_ota_salt), OTA_ITERATIONS, g_ota_key);
+  g_ota_key_ready = true;
+  vTaskDelete(nullptr);
+}
+
+// Espera a la clave como mucho ms milisegundos (0 = no esperar)
+static bool otaKeyWait(uint32_t ms) {
+  const uint32_t t0 = millis();
+  while (!g_ota_key_ready) {
+    if (millis() - t0 >= ms) return false;
+    vTaskDelay(pdMS_TO_TICKS(20));
+  }
+  return true;
+}
 static uint32_t g_ota_locked_until = 0;
 
 static void otaPutBe32(uint8_t *p, uint32_t v) {
@@ -1630,11 +1652,8 @@ template <class C> static bool otaRead(C &c, uint8_t *buf, size_t n) {
 }
 
 template <class C> static void otaSession(C &c, const char *password) {
-  // Clave derivada: se calcula una vez (unos cientos de ms) y se guarda
-  if (!g_ota_key_ready) {
-    otaPbkdf2(password, g_ota_salt, sizeof(g_ota_salt), OTA_ITERATIONS, g_ota_key);
-    g_ota_key_ready = true;
-  }
+  (void)password;  // la clave se calcula al arrancar con la misma contrasena
+  if (!otaKeyWait(5000)) return;
   OtaHmacKey key;
   otaHmacKey(key, g_ota_key, sizeof(g_ota_key));
 
@@ -1778,6 +1797,7 @@ void otaStartTask() {
   otaShaEnd(s, h);
   memcpy(g_ota_salt, h, sizeof(g_ota_salt));
   g_ota_salt_ready = true;
+  xTaskCreatePinnedToCore(otaKeyTask, "stamplc_key", 6144, nullptr, 1, nullptr, 0);
 #if defined(MBTCP_WIFI)
   xTaskCreatePinnedToCore(otaTask, "stamplc_ota", 8192, nullptr, 1, nullptr, 0);
 #endif
@@ -1820,11 +1840,14 @@ static void otaEthPoll() {
 // cero: con B mantenido 2 s al encender, o solo si en 5 minutos no hay conexion a ninguna red.
 // La contrasena no viaja y cada nonce vale una vez y 30 s. Servidor HTTP minimo propio en el
 // nucleo 0 (como el OTA), solo por Wi-Fi (no sobre el W5500). STAMPLC_NO_WEB la quita.
-#if defined(STAMPLC_WEB)
+#if defined(STAMPLC_WEB) || defined(STAMPLC_WEB_ETH)
 constexpr uint16_t WEB_PORT = 80;
 constexpr uint32_t WEB_REQ_TIMEOUT_MS = 1000;
 
-const char WEB_PAGE[] = R"HTML(<!DOCTYPE html>
+// La pagina se envia en partes: WEB_JS (contrasena, RUN/STOP y subida) la comparten la
+// pagina completa (Wi-Fi) y la minima (Ethernet)
+#if defined(STAMPLC_WEB)
+const char WEB_PAGE_A[] = R"HTML(<!DOCTYPE html>
 <html lang="es"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <link rel="icon" href="data:,">
@@ -1932,7 +1955,9 @@ async function tick(){
   set("env",!j.env.on?off("no activado"):j.env.ok?dec(j.env.t,"&deg;C")+" &middot; "+dec(j.env.h,"%")+" &middot; "+Math.round(j.env.p/10)+" hPa":off("no conectado"));
  }catch(e){document.getElementById("err").style.display="block"}
 }
-const KK=[0x428a2f98,0x71374491,0xb5c0fbcf,0xe9b5dba5,0x3956c25b,0x59f111f1,0x923f82a4,0xab1c5ed5,0xd807aa98,0x12835b01,0x243185be,0x550c7dc3,0x72be5d74,0x80deb1fe,0x9bdc06a7,0xc19bf174,0xe49b69c1,0xefbe4786,0x0fc19dc6,0x240ca1cc,0x2de92c6f,0x4a7484aa,0x5cb0a9dc,0x76f988da,0x983e5152,0xa831c66d,0xb00327c8,0xbf597fc7,0xc6e00bf3,0xd5a79147,0x06ca6351,0x14292967,0x27b70a85,0x2e1b2138,0x4d2c6dfc,0x53380d13,0x650a7354,0x766a0abb,0x81c2c92e,0x92722c85,0xa2bfe8a1,0xa81a664b,0xc24b8b70,0xc76c51a3,0xd192e819,0xd6990624,0xf40e3585,0x106aa070,0x19a4c116,0x1e376c08,0x2748774c,0x34b0bcb5,0x391c0cb3,0x4ed8aa4a,0x5b9cca4f,0x682e6ff3,0x748f82ee,0x78a5636f,0x84c87814,0x8cc70208,0x90befffa,0xa4506ceb,0xbef9a3f7,0xc67178f2];
+)HTML";
+#endif
+const char WEB_JS[] = R"HTML(const KK=[0x428a2f98,0x71374491,0xb5c0fbcf,0xe9b5dba5,0x3956c25b,0x59f111f1,0x923f82a4,0xab1c5ed5,0xd807aa98,0x12835b01,0x243185be,0x550c7dc3,0x72be5d74,0x80deb1fe,0x9bdc06a7,0xc19bf174,0xe49b69c1,0xefbe4786,0x0fc19dc6,0x240ca1cc,0x2de92c6f,0x4a7484aa,0x5cb0a9dc,0x76f988da,0x983e5152,0xa831c66d,0xb00327c8,0xbf597fc7,0xc6e00bf3,0xd5a79147,0x06ca6351,0x14292967,0x27b70a85,0x2e1b2138,0x4d2c6dfc,0x53380d13,0x650a7354,0x766a0abb,0x81c2c92e,0x92722c85,0xa2bfe8a1,0xa81a664b,0xc24b8b70,0xc76c51a3,0xd192e819,0xd6990624,0xf40e3585,0x106aa070,0x19a4c116,0x1e376c08,0x2748774c,0x34b0bcb5,0x391c0cb3,0x4ed8aa4a,0x5b9cca4f,0x682e6ff3,0x748f82ee,0x78a5636f,0x84c87814,0x8cc70208,0x90befffa,0xa4506ceb,0xbef9a3f7,0xc67178f2];
 function sha(d){const l=d.length,n=((l+72)>>6)<<6,b=new Uint8Array(n);b.set(d);b[l]=128;const v=new DataView(b.buffer);v.setUint32(n-4,l*8);
 let h=[0x6a09e667,0xbb67ae85,0x3c6ef372,0xa54ff53a,0x510e527f,0x9b05688c,0x1f83d9ab,0x5be0cd19];const w=new Uint32Array(64);
 for(let o=0;o<n;o+=64){for(let i=0;i<16;i++)w[i]=v.getUint32(o+i*4);
@@ -1946,7 +1971,7 @@ function hmac(k,m){if(k.length>64)k=sha(k);const b=new Uint8Array(64);b.set(k);c
 function pbkdf2(p,s,n){let u=hmac(p,cat(s,new Uint8Array([0,0,0,1])));const r=u.slice();for(let i=1;i<n;i++){u=hmac(p,u);for(let j=0;j<32;j++)r[j]^=u[j]}return r}
 const enc=t=>new TextEncoder().encode(t),hx=b=>Array.from(b,x=>x.toString(16).padStart(2,"0")).join(""),uh=t=>new Uint8Array(t.match(/../g).map(x=>parseInt(x,16)));
 let KEY=null,KS="";
-const ERR={run:"Pon el PLC en STOP primero",datos:"Datos de red no v\u00e1lidos",ocupado:"Ya hay una subida en marcha",tamano:"El archivo no cabe o no es v\u00e1lido",sesion:"Sesi\u00f3n de subida caducada, repite",hash:"El programa lleg\u00f3 da\u00f1ado: no se ha cambiado nada",flash:"Error al grabar: no se ha cambiado nada",tiempo:"La subida se cort\u00f3: no se ha cambiado nada",clave:"Contrase\u00f1a incorrecta",bloqueado:"Bloqueado 1 minuto por intentos fallidos",reto:"Reto caducado, vuelve a pulsar",orden:"Orden no v\u00e1lida",nodisp:"Control no disponible (sin contrase\u00f1a de Wi-Fi)"};
+const ERR={run:"Pon el PLC en STOP primero",datos:"Datos de red no v\u00e1lidos",ocupado:"Ya hay una subida en marcha",tamano:"El archivo no cabe o no es v\u00e1lido",sesion:"Sesi\u00f3n de subida caducada, repite",hash:"El programa lleg\u00f3 da\u00f1ado: no se ha cambiado nada",flash:"Error al grabar: no se ha cambiado nada",tiempo:"La subida se cort\u00f3: no se ha cambiado nada",clave:"Contrase\u00f1a incorrecta",bloqueado:"Bloqueado 1 minuto por intentos fallidos",reto:"Reto caducado, vuelve a pulsar",orden:"Orden no v\u00e1lida",nodisp:"Control no disponible (sin contrase\u00f1a de Wi-Fi)",espera:"La placa est\u00e1 preparando su clave: repite en unos segundos"};
 async function cmd(c){
  const m=document.getElementById("msg");
  if(c==="stop"&&!confirm("\u00bfParar el PLC? Todas las salidas se apagan."))return;
@@ -1963,7 +1988,7 @@ async function cmd(c){
   const t=hmac(KEY,cat(enc("WEB"),uh(r.n),enc(o)));
   const a=await(await fetch("/mando?c="+c+(v?"&v="+v:"")+"&n="+r.n+"&t="+hx(t),{cache:"no-store"})).json();
   if(a.ok){m.textContent=c==="run"?"PLC en RUN":c==="stop"?"PLC en STOP":"Hora puesta: "+new Date().toLocaleTimeString("es-ES",{hour:"2-digit",minute:"2-digit"})}else{m.textContent=ERR[a.e]||"Error";if(a.e==="clave")KEY=null}
-  tick();
+  if(typeof tick==="function")tick();
  }catch(e){m.textContent="Sin respuesta de la placa"}
 }
 function be32(n){return new Uint8Array([n>>>24,n>>>16&255,n>>>8&255,n&255])}
@@ -1997,7 +2022,9 @@ async function fwup(){
    x.onerror=()=>{m.textContent="Se cort\u00f3 la conexi\u00f3n durante la subida";ko()};x.send(e)});
  }catch(err){m.textContent=err==="nopw"?"Escribe la contrase\u00f1a":"Sin respuesta de la placa"}
 }
-async function netsave(){
+)HTML";
+#if defined(STAMPLC_WEB)
+const char WEB_PAGE_B[] = R"HTML(async function netsave(){
  const m=document.getElementById("nmsg"),g=x=>document.getElementById(x).value.trim();
  const ss=document.getElementById("nssid").value,np=document.getElementById("npw").value,d=document.getElementById("ndhcp").checked?"1":"0";
  const ip=d==="1"?"":g("nip"),gw=d==="1"?"":g("ngw"),mk=d==="1"?"":g("nmk"),dn=d==="1"?"":g("ndn");
@@ -2042,8 +2069,33 @@ async function scan(){
 tick();setInterval(tick,1000);
 </script></body></html>
 )HTML";
+#endif
 
-void webSend(WiFiClient &c, const char *status, const char *type, const char *body, size_t len) {
+// Cuerpo en varias partes seguidas (la pagina comparte su JavaScript)
+template <class C>
+void webSendParts(C &c, const char *status, const char *type, const char *const parts[], size_t count) {
+  size_t len = 0;
+  for (size_t k = 0; k < count; ++k) len += strlen(parts[k]);
+  char head[192];
+  const int n = snprintf(head, sizeof(head),
+                         "HTTP/1.1 %s\r\nContent-Type: %s\r\nContent-Length: %u\r\n"
+                         "Cache-Control: no-store\r\nConnection: close\r\n\r\n",
+                         status, type, static_cast<unsigned>(len));
+  c.write(reinterpret_cast<const uint8_t *>(head), n);
+  for (size_t k = 0; k < count; ++k) {
+    const size_t plen = strlen(parts[k]);
+    size_t sent = 0;
+    while (sent < plen) {  // en trozos: el envio por Wi-Fi acepta poco de una vez
+      const size_t chunk = plen - sent > 1024 ? 1024 : plen - sent;
+      const size_t w = c.write(reinterpret_cast<const uint8_t *>(parts[k]) + sent, chunk);
+      if (w == 0) return;
+      sent += w;
+    }
+  }
+}
+
+template <class C>
+void webSend(C &c, const char *status, const char *type, const char *body, size_t len) {
   char head[192];
   const int n = snprintf(head, sizeof(head),
                          "HTTP/1.1 %s\r\nContent-Type: %s\r\nContent-Length: %u\r\n"
@@ -2059,7 +2111,7 @@ void webSend(WiFiClient &c, const char *status, const char *type, const char *bo
   }
 }
 
-#if defined(STAMPLC_OTA)
+#if defined(STAMPLC_WEB) && defined(STAMPLC_OTA)
 // Red guardada desde la web (NVS "stamplc_net": "cfg" = confirmada, "new" = por probar)
 struct NetCfg {
   char ssid[33];
@@ -2081,6 +2133,7 @@ static uint32_t g_sta_lost_ms = 0;        // desde cuando
 #endif
 
 // Texto JSON entre comillas, sin caracteres de control
+#if defined(STAMPLC_WEB)
 static void webJsonStr(char *out, size_t out_n, const char *in) {
   size_t o = 0;
   for (; *in && o + 3 < out_n; ++in) {
@@ -2152,6 +2205,28 @@ void webSendStatus(WiFiClient &c) {
   webSend(c, "200 OK", "application/json", b, n > 0 ? static_cast<size_t>(n) : 0);
 }
 
+#endif
+
+// "GET /ruta?consulta HTTP/1.1" -> ruta y consulta (POST: el cuerpo queda por leer)
+static bool webParseLine(const char *line, char *path, size_t path_n, char *query, size_t query_n,
+                         bool &post) {
+  const char *p;
+  if (strncmp(line, "GET ", 4) == 0) { post = false; p = line + 4; }
+  else if (strncmp(line, "POST ", 5) == 0) { post = true; p = line + 5; }
+  else return false;
+  size_t i = 0;
+  while (*p && *p != ' ' && *p != '?' && i < path_n - 1) path[i++] = *p++;
+  path[i] = '\0';
+  i = 0;
+  if (*p == '?') {
+    ++p;
+    while (*p && *p != ' ' && i < query_n - 1) query[i++] = *p++;
+  }
+  query[i] = '\0';
+  return true;
+}
+
+#if defined(STAMPLC_WEB)
 // Lee la primera linea de la peticion ("GET /ruta?consulta HTTP/1.1") y descarta las cabeceras.
 bool webReadRequest(WiFiClient &c, char *path, size_t path_n, char *query, size_t query_n,
                     bool &post) {
@@ -2178,21 +2253,9 @@ bool webReadRequest(WiFiClient &c, char *path, size_t path_n, char *query, size_
     if (first_done && blank >= 4) break;
   }
   if (!first_done) return false;
-  const char *p;
-  if (strncmp(line, "GET ", 4) == 0) { post = false; p = line + 4; }
-  else if (strncmp(line, "POST ", 5) == 0) { post = true; p = line + 5; }  // el cuerpo queda por leer
-  else return false;
-  size_t i = 0;
-  while (*p && *p != ' ' && *p != '?' && i < path_n - 1) path[i++] = *p++;
-  path[i] = '\0';
-  i = 0;
-  if (*p == '?') {
-    ++p;
-    while (*p && *p != ' ' && i < query_n - 1) query[i++] = *p++;
-  }
-  query[i] = '\0';
-  return true;
+  return webParseLine(line, path, path_n, query, query_n, post);
 }
+#endif
 
 #if defined(STAMPLC_OTA)
 // --- RUN/STOP y poner en hora, con contrasena ---
@@ -2217,8 +2280,12 @@ void applyWebRtcSet() {
 static uint8_t g_web_nonce[16];
 static uint32_t g_web_nonce_ms = 0;
 static bool g_web_nonce_ok = false;
+// Cuanto esperar a la clave si aun se esta calculando: la tarea web espera; la tarea del PLC
+// (pagina por Ethernet) no, contesta "espera"
+constexpr uint32_t WEB_KEY_WAIT_MS = 3000;
+static uint32_t g_web_wait_ms = WEB_KEY_WAIT_MS;
 
-static bool webCtrlAvailable() { return strlen(MBTCP_PWD) >= 8; }
+static bool webCtrlAvailable() { return strlen(STAMPLC_OTA_PWD) >= 8; }
 
 static void webHex(const uint8_t *b, size_t n, char *out) {
   static const char d[] = "0123456789abcdef";
@@ -2264,11 +2331,13 @@ static bool webQueryGet(const char *q, const char *name, char *out, size_t out_n
   return false;
 }
 
-static void webSendJsonText(WiFiClient &c, const char *json) {
+template <class C>
+static void webSendJsonText(C &c, const char *json) {
   webSend(c, "200 OK", "application/json", json, strlen(json));
 }
 
-static void webSendChallenge(WiFiClient &c) {
+template <class C>
+static void webSendChallenge(C &c) {
   if (!webCtrlAvailable()) {
     webSendJsonText(c, "{\"ctrl\":0}");
     return;
@@ -2283,7 +2352,8 @@ static void webSendChallenge(WiFiClient &c) {
   webSendJsonText(c, b);
 }
 
-static void webSendError(WiFiClient &c, const char *e) {
+template <class C>
+static void webSendError(C &c, const char *e) {
   char b[48];
   snprintf(b, sizeof(b), "{\"ok\":0,\"e\":\"%s\"}", e);
   webSendJsonText(c, b);
@@ -2292,6 +2362,7 @@ static void webSendError(WiFiClient &c, const char *e) {
 // --- Red Wi-Fi guardada desde la web ---
 #define STAMPLC_STR2(...) #__VA_ARGS__
 #define STAMPLC_STR(...) STAMPLC_STR2(__VA_ARGS__)
+#if defined(STAMPLC_WEB)  // red guardada, Wi-Fi propio y busqueda de redes: solo Wi-Fi
 #ifndef MBTCP_SSID
 #define MBTCP_SSID ""
 #endif
@@ -2540,10 +2611,7 @@ static bool webAuth(WiFiClient &c, const uint8_t nonce[16], const uint8_t tag[32
                      otaEqual(nonce, g_web_nonce, 16);
   g_web_nonce_ok = false;
   if (!fresh) { webSendError(c, "reto"); return false; }
-  if (!g_ota_key_ready) {
-    otaPbkdf2(MBTCP_PWD, g_ota_salt, sizeof(g_ota_salt), OTA_ITERATIONS, g_ota_key);
-    g_ota_key_ready = true;
-  }
+  if (!otaKeyWait(g_web_wait_ms)) { webSendError(c, "espera"); return false; }
   otaHmacKey(key, g_ota_key, sizeof(g_ota_key));
   uint8_t expect[32];
   otaHmac(key, (const uint8_t *)"WEB", 3, nonce, 16, (const uint8_t *)signed_text, strlen(signed_text),
@@ -2622,7 +2690,10 @@ static void webNetSave(WiFiClient &c, const char *query) {
   ESP.restart();
 }
 
-static void webCommand(WiFiClient &c, const char *query) {
+#endif  // STAMPLC_WEB (red y Wi-Fi propio)
+
+template <class C>
+static void webCommand(C &c, const char *query) {
   if (!webCtrlAvailable()) { webSendError(c, "nodisp"); return; }
   char cmd[8], val[12] = "", nhex[40], thex[72];
   uint8_t nonce[16], tag[32];
@@ -2637,7 +2708,9 @@ static void webCommand(WiFiClient &c, const char *query) {
   uint32_t value = 0;
   if (strcmp(cmd, "run") == 0 && val[0] == '\0') what = CMD_RUN;
   else if (strcmp(cmd, "stop") == 0 && val[0] == '\0') what = CMD_STOP;
+#if defined(STAMPLC_WEB)
   else if (strcmp(cmd, "redproy") == 0 && val[0] == '\0') what = CMD_NET_PROJECT;
+#endif
   else if (strcmp(cmd, "hora") == 0) {
     // Segundos desde 2000 en hora local, solo cifras y dentro de 2000-2099
     size_t n = strlen(val);
@@ -2667,10 +2740,7 @@ static void webCommand(WiFiClient &c, const char *query) {
   g_web_nonce_ok = false;
   if (!fresh) { webSendError(c, "reto"); return; }
 
-  if (!g_ota_key_ready) {  // misma clave que el OTA; se calcula una vez
-    otaPbkdf2(MBTCP_PWD, g_ota_salt, sizeof(g_ota_salt), OTA_ITERATIONS, g_ota_key);
-    g_ota_key_ready = true;
-  }
+  if (!otaKeyWait(g_web_wait_ms)) { webSendError(c, "espera"); return; }  // misma clave que el OTA
   OtaHmacKey key;
   otaHmacKey(key, g_ota_key, sizeof(g_ota_key));
   uint8_t expect[32];
@@ -2686,6 +2756,7 @@ static void webCommand(WiFiClient &c, const char *query) {
     return;
   }
   g_ota_fails = 0;
+#if defined(STAMPLC_WEB)
   if (what == CMD_NET_PROJECT) {  // borrar la red guardada y volver a la del proyecto (en STOP)
     if (!otaPlcStopped()) { webSendError(c, "run"); return; }
     netCfgClearAll();
@@ -2695,6 +2766,7 @@ static void webCommand(WiFiClient &c, const char *query) {
     ESP.restart();
     return;
   }
+#endif
   if (what == CMD_TIME) g_web_rtc_set = value;
   else runtime_request_plc_state(what == CMD_RUN ? PLC_STATE_RUNNING : PLC_STATE_STOPPED);
   webSendJsonText(c, "{\"ok\":1}");
@@ -2709,7 +2781,8 @@ static uint8_t g_fw_sha[32];
 static OtaHmacKey g_fw_kenc;
 
 // Abre la sesion: comprueba la firma y el estado y reserva la particion
-static void webFwStart(WiFiClient &c, const char *query) {
+template <class C>
+static void webFwStart(C &c, const char *query) {
   if (!webCtrlAvailable()) { webSendError(c, "nodisp"); return; }
   char shex[12], hhex[72], nhex[40], thex[72];
   uint8_t nonce[16], tag[32];
@@ -2737,10 +2810,7 @@ static void webFwStart(WiFiClient &c, const char *query) {
   g_web_nonce_ok = false;
   if (!fresh) { webSendError(c, "reto"); return; }
 
-  if (!g_ota_key_ready) {
-    otaPbkdf2(MBTCP_PWD, g_ota_salt, sizeof(g_ota_salt), OTA_ITERATIONS, g_ota_key);
-    g_ota_key_ready = true;
-  }
+  if (!otaKeyWait(g_web_wait_ms)) { webSendError(c, "espera"); return; }
   OtaHmacKey key;
   otaHmacKey(key, g_ota_key, sizeof(g_ota_key));
   char signed_cmd[88];  // "fw:" + tamano + ":" + sha en hexadecimal, como lo firma la pagina
@@ -2784,7 +2854,8 @@ static void webFwExpire() {
 }
 
 // POST /firmware: el cuerpo es el programa cifrado, exactamente g_fw_size bytes
-static void webFwData(WiFiClient &c) {
+template <class C>
+static void webFwData(C &c) {
   webFwExpire();
   if (!g_fw_active) { webSendError(c, "sesion"); return; }
   g_fw_active = false;
@@ -2810,6 +2881,7 @@ static void webFwData(WiFiClient &c) {
     if (Update.write(buf, n) != n) { err = "flash"; break; }
     done += n;
     g_ota_pct = (int8_t)((uint64_t)done * 100 / g_fw_size);
+    if (g_ota_tick != nullptr) g_ota_tick();
   }
   if (!err) {
     uint8_t got[32];
@@ -2830,6 +2902,7 @@ static void webFwData(WiFiClient &c) {
 }
 #endif
 
+#if defined(STAMPLC_WEB)
 void webTask(void *) {
   static WiFiServer server(WEB_PORT);
   bool listening = false;
@@ -2872,7 +2945,8 @@ void webTask(void *) {
 #endif
               webSend(client, "404 Not Found", "text/plain", "No encontrado", 13);
           } else if (strcmp(path, "/") == 0) {
-            webSend(client, "200 OK", "text/html; charset=utf-8", WEB_PAGE, sizeof(WEB_PAGE) - 1);
+            const char *const parts[] = {WEB_PAGE_A, WEB_JS, WEB_PAGE_B};
+            webSendParts(client, "200 OK", "text/html; charset=utf-8", parts, 3);
           } else if (strcmp(path, "/estado.json") == 0) {
             webSendStatus(client);
 #if defined(STAMPLC_OTA)
@@ -2902,6 +2976,157 @@ void webTask(void *) {
 void webStartTask() {
   xTaskCreatePinnedToCore(webTask, "stamplc_web", 6144, nullptr, 1, nullptr, 0);
 }
+#endif  // STAMPLC_WEB
+
+#if defined(STAMPLC_WEB_ETH)
+// Pagina minima por Ethernet: contrasena, STOP/RUN y subir programa. Sin estado ni refresco.
+const char WEB_MIN_A[] = R"HTML(<!DOCTYPE html>
+<html lang="es"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<link rel="icon" href="data:,">
+<title>StamPLC</title>
+<style>
+body{font-family:system-ui,sans-serif;margin:0;background:#111;color:#eee}
+header{padding:10px 14px;background:#222}h1{font-size:18px;margin:0}
+main{padding:10px 14px;max-width:560px}
+section{background:#1b1b1b;border-radius:8px;padding:10px 12px;margin:10px 0}
+.row{display:flex;flex-wrap:wrap;gap:8px}
+input{flex:1;min-width:150px;padding:8px;border-radius:6px;border:1px solid #555;background:#111;color:#eee;font-size:15px}
+.b{padding:8px 16px;border:0;border-radius:6px;color:#fff;font-weight:700;font-size:15px;cursor:pointer}
+.RUN{background:#2e7d32}.STOP{background:#c62828}.HORA{background:#1565c0}
+#msg{margin:8px 0 0;min-height:1em}.off{color:#777}
+</style></head><body>
+<header><h1>StamPLC &middot; Ethernet</h1></header>
+<main><section><div class="row">
+<input id="pw" type="password" placeholder="Contrase&ntilde;a de la placa" autocomplete="current-password">
+<button class="b RUN" onclick="cmd('run')">RUN</button><button class="b STOP" onclick="cmd('stop')">STOP</button>
+</div>
+<div class="row" style="margin-top:10px"><input id="fw" type="file" accept=".bin">
+<button class="b HORA" onclick="fwup()">Subir programa</button></div>
+<p id="msg"></p>
+<p class="off">Para subir un programa: STOP y despu&eacute;s Subir programa (el .bin que compila el editor).
+La contrase&ntilde;a es la del Wi-Fi del proyecto o, en un proyecto solo Ethernet, la contrase&ntilde;a de subida.</p>
+</section></main>
+<script>
+)HTML";
+const char WEB_MIN_B[] = R"HTML(</script></body></html>
+)HTML";
+
+// Cliente que entrega primero lo que ya se leyo de mas tras las cabeceras (el principio del
+// cuerpo de POST /firmware) y luego sigue leyendo del W5500
+struct WebEthClient {
+  EthernetClient &c;
+  const uint8_t *pre;
+  size_t pre_n;
+  int available() { return static_cast<int>(pre_n) + c.available(); }
+  int read(uint8_t *b, size_t n) {
+    if (pre_n > 0) {
+      const size_t k = n < pre_n ? n : pre_n;
+      memcpy(b, pre, k);
+      pre += k;
+      pre_n -= k;
+      return static_cast<int>(k);
+    }
+    return c.read(b, n);
+  }
+  bool connected() { return pre_n > 0 || c.connected(); }
+  size_t write(const uint8_t *b, size_t n) { return c.write(b, n); }
+  void flush() { c.flush(); }
+};
+
+// La tarea del PLC atiende la pagina sin esperar nunca: en cada ciclo lee lo que haya llegado
+// (como mucho WEB_ETH_READ bytes) y contesta cuando la peticion esta completa. En RUN solo
+// contesta la pagina, el reto y las ordenes; la subida exige STOP (webFwStart y webFwData).
+constexpr uint32_t WEB_ETH_REQ_MS = 2000;  // peticion sin terminar en 2 s: se cierra
+constexpr size_t WEB_ETH_READ = 256;
+static void webEthPoll() {
+  if (!g_ota_salt_ready || !netIsEthernet()) return;
+  static EthernetServer server(WEB_PORT);
+  static bool listening = false;
+  static EthernetClient c;
+  static bool busy = false;
+  static uint32_t t0 = 0;
+  static char line[512];
+  static size_t len = 0;
+  static bool first_done = false;
+  static uint8_t blank = 0;
+  static uint8_t buf[WEB_ETH_READ];
+  if (!listening) {
+    server.begin();
+    listening = true;
+  }
+  webFwExpire();
+  if (!busy) {
+    c = server.accept();
+    if (!c) return;
+    busy = true;
+    t0 = millis();
+    len = 0;
+    first_done = false;
+    blank = 0;
+  }
+  bool done = false;
+  size_t got = 0, used = 0;
+  const int avail = c.available();
+  if (avail > 0) {
+    const int r = c.read(buf, static_cast<size_t>(avail) < sizeof(buf) ? static_cast<size_t>(avail) : sizeof(buf));
+    got = r > 0 ? static_cast<size_t>(r) : 0;
+    while (used < got && !done) {
+      const char ch = static_cast<char>(buf[used++]);
+      if (!first_done) {
+        if (ch == '\n') {
+          line[len] = '\0';
+          first_done = true;
+        } else if (ch != '\r' && len < sizeof(line) - 1) {
+          line[len++] = ch;
+        }
+      }
+      blank = (ch == '\r' || ch == '\n') ? blank + 1 : 0;
+      if (first_done && blank >= 4) done = true;
+    }
+  }
+  if (!done) {
+    if (!c.connected() || millis() - t0 > WEB_ETH_REQ_MS) {
+      c.setConnectionTimeout(20);
+      c.stop();
+      busy = false;
+    }
+    return;
+  }
+  busy = false;
+  WebEthClient w{c, buf + used, got - used};
+  char path[32], query[448];
+  bool post = false;
+  const bool stopped = otaPlcStopped();
+  if (webParseLine(line, path, sizeof(path), query, sizeof(query), post)) {
+    g_web_wait_ms = 0;  // en la tarea del PLC no se espera a la clave
+    if (post) {
+      if (strcmp(path, "/firmware") == 0) {
+        g_ota_tick = displayPushFrame;  // la pantalla la envia esta misma tarea
+        webFwData(w);                   // en RUN contesta "run" sin leer nada
+        g_ota_tick = nullptr;
+      } else {
+        webSend(w, "404 Not Found", "text/plain", "No encontrado", 13);
+      }
+    } else if (strcmp(path, "/") == 0) {
+      const char *const parts[] = {WEB_MIN_A, WEB_JS, WEB_MIN_B};
+      webSendParts(w, "200 OK", "text/html; charset=utf-8", parts, 3);
+    } else if (strcmp(path, "/reto") == 0) {
+      webSendChallenge(w);
+    } else if (strcmp(path, "/mando") == 0) {
+      webCommand(w, query);
+    } else if (strcmp(path, "/fwinicio") == 0) {
+      webFwStart(w, query);
+    } else {
+      webSend(w, "404 Not Found", "text/plain", "No encontrado", 13);
+    }
+    g_web_wait_ms = WEB_KEY_WAIT_MS;
+  }
+  c.flush();
+  if (!stopped) c.setConnectionTimeout(20);  // en RUN no se espera a que el navegador cierre
+  c.stop();
+}
+#endif
 #endif
 } // namespace
 
@@ -3090,7 +3315,7 @@ void updateOutputBuffers() {
   const IEC_UINT *const page = outputWord(2);
   g_disp_sel = (page != nullptr && *page <= 255) ? static_cast<uint8_t>(*page) : 0;
   applyRtcSet();
-#if defined(STAMPLC_WEB) && defined(STAMPLC_OTA)
+#if (defined(STAMPLC_WEB) || defined(STAMPLC_WEB_ETH)) && defined(STAMPLC_OTA)
   applyWebRtcSet();  // hora pedida desde la pagina web
 #endif
 #if defined(STAMPLC_W5500)
@@ -3099,5 +3324,8 @@ void updateOutputBuffers() {
 #endif
 #if defined(STAMPLC_W5500) && defined(STAMPLC_OTA)
   otaEthPoll();  // solo actua en STOP y con Ethernet en uso
+#endif
+#if defined(STAMPLC_WEB_ETH)
+  webEthPoll();  // pagina minima por Ethernet; nunca espera
 #endif
 }
