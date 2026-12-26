@@ -31,7 +31,8 @@ This fork of [OpenPLC Editor](https://github.com/Autonomy-Logic/openplc-editor) 
 | RUN / STOP from the editor (Start/Stop PLC) or over Modbus, shown on the display | ✅ tested |
 | Secure program upload over the network (OTA), Wi-Fi or Ethernet, only in STOP | ✅ tested |
 | Status page in the browser over Wi-Fi, with RUN/STOP, clock setting, program upload and Wi-Fi network setup protected by password | ✅ tested |
-| Minimal page over Ethernet: RUN/STOP and program upload, protected by password | ✅ tested |
+| Ethernet-only projects: W5500 through the ESP32 core's own driver; full status page, upload, NTP and fast display as over Wi-Fi | ✅ tested |
+| Minimal page over Ethernet (Wi-Fi project started on Ethernet): RUN/STOP and program upload, protected by password | ✅ tested |
 | Unit ToF distance sensor (VL53L0X) on PORT.A, detected automatically, hot-pluggable | ✅ tested |
 | Display bottom line selectable from the program or Modbus (`%QW2`) | ✅ tested |
 | Unit ENV-III (temperature, humidity, pressure) on PORT.A, detected automatically, hot-pluggable, together with the Unit ToF | ✅ tested |
@@ -363,6 +364,14 @@ when you choose Ethernet. Without it, upload by USB.
 The Wi-Fi radio stays off. Modbus addresses are the same as over Wi-Fi; input register 5
 (Wi-Fi signal) reads 0.
 
+An Ethernet-only project drives the W5500 with the **ESP32 core's own Ethernet driver**
+(the same network stack as Wi-Fi, on core 0), not with the Arduino `Ethernet` library:
+Modbus, the full status page, the program upload and NTP work as over Wi-Fi, and none of
+them uses the PLC task. It needs no INT pin (the driver polls the chip every 10 ms) and
+shares the SPI bus with the display. This comes from `MBETH_ESP_SPI` and its pins in the
+board's `define` list in `hals.json`. The automatic mode still uses the Arduino library
+for now.
+
 **MAC address:** if the project sets none, the board uses a fixed MAC derived from the
 chip's factory MAC (the Wi-Fi one with the "locally administered" bit set, for example
 `d0:cf:13:…` becomes `d2:cf:13:…`). It is unique per board and does not change, so it can
@@ -371,13 +380,13 @@ be used for a DHCP reservation. A `"mac_address": "02:12:34:56:78:9A"` entry in 
 
 **Notes:**
 
-- With `"interface": "Ethernet"`, the address is requested once, at start-up. Without a
-  cable or a DHCP server, the board waits up to 60 s and then runs without network until
-  the next restart (the automatic mode above falls back to Wi-Fi instead). A fixed address
-  (`"enable_dhcp": false` with `ip_address`, `gateway`, `subnet` and `dns`) avoids the wait.
+- With `"interface": "Ethernet"`, the address (DHCP or fixed) is set up in the
+  background: the PLC does not wait for it. Plugging the cable in later should bring the
+  network up without a restart (not tested yet).
 - The display shows `Eth`: green = connected with an address, orange = cable but no
   address, grey = no cable (`Sin cable`).
-- The Arduino `Ethernet` library (WIZnet) is installed by the editor; nothing to add.
+- The ESP32 core's Ethernet driver (Ethernet-only projects) and the Arduino `Ethernet`
+  library (automatic mode) come with the editor; nothing to add.
 - The display's current reading (IO socket) includes the module: a W5500 board draws
   about 130 mA from `5V OUT`.
 - Uploading from the editor works with the module connected.
@@ -577,9 +586,12 @@ The data comes from `http://IP/estado.json`, which other programs can read too:
 
 The server runs in its own task on core 0, so the PLC scan is not slowed down.
 
-**Over Ethernet** the same address opens a **minimal page**: password, *RUN*, *STOP* and
-*Subir programa*, with no status and no refresh. The password is the project's Wi-Fi
-password, or the upload password on an Ethernet project. Over Ethernet the page is served
+**On an Ethernet-only project** the full page is served over Ethernet too, by the same
+task, without the Wi-Fi network box; the password is the upload password.
+
+**When a Wi-Fi project started on Ethernet** (automatic mode), the same address opens a
+**minimal page**: password, *RUN*, *STOP* and *Subir programa*, with no status and no
+refresh. The password is the project's Wi-Fi password. In that case the page is served
 by the PLC task itself (the W5500 shares its bus with the display, so only that task uses
 it), and it never makes the PLC wait: each scan it reads what has arrived and answers once
 the request is complete. In RUN it only answers opening the page and RUN/STOP (opening it
@@ -624,8 +636,9 @@ Ethernet with no upload password, OTA stays off. Remember that Modbus TCP itself
 the PLC in STOP, which is why the StamPLC belongs on an isolated network. They still cannot
 change its program without the password.
 
-Over Wi-Fi the upload is received in a separate task on core 0, so the PLC keeps scanning
-(in STOP) meanwhile. Over Ethernet it is received by the PLC task itself, the only one that
+Over Wi-Fi, and over Ethernet on an Ethernet-only project, the upload is received in a
+separate task on core 0, so the PLC keeps scanning (in STOP) meanwhile. When a Wi-Fi
+project started on Ethernet, it is received by the PLC task itself, the only one that
 uses the W5500; it is free because the program is stopped, and in RUN it only checks the
 state. When the upload is complete and checked, the board restarts with the new program,
 in RUN. If it is interrupted, the old program stays.
@@ -699,10 +712,11 @@ A server that does not answer within a couple of seconds is skipped. Some router
 the time on one network and not on another (for example an isolated IoT network whose
 firewall blocks access to the router): the board then simply uses the next server. Nothing to set up
 beyond the time zone. `%IX1.5` (discrete input 13) reads 1 while the last sync is under
-3 hours old. Over Wi-Fi this is the ESP32's own SNTP client; over Ethernet the HAL sends the
-NTP request through the W5500 without stopping the PLC scan (if all three fail, it tries
-again a minute later). Looking up a server name over Ethernet does wait for the DNS answer,
-once, the first time.
+3 hours old. Over Wi-Fi, and over Ethernet on an Ethernet-only project, this is the ESP32's
+own SNTP client. When a Wi-Fi project started on Ethernet, the HAL sends the NTP request
+through the W5500 without stopping the PLC scan (if all three fail, it tries again a
+minute later); looking up a server name that way does wait for the DNS answer, once, the
+first time.
 
 The time zone is `STAMPLC_TZ` in the board's `define` list in `hals.json`, as a POSIX TZ
 string. It comes set for Spain (mainland):
@@ -754,8 +768,9 @@ after each change. With NTP, a time set over Modbus is overwritten at the next s
 
 The built-in 1.14" screen shows the board status with no configuration. It is drawn by the
 firmware itself, not by the PLC program. It refreshes every 500 ms, and also as soon as an
-input or a relay changes when the board started on Wi-Fi. When it started on Ethernet it
-only refreshes every 500 ms, because the display shares the SPI bus with the W5500:
+input or a relay changes. Only when a Wi-Fi project started on Ethernet (automatic mode)
+it refreshes every 500 ms only, because the display then shares the SPI bus with the
+W5500 through the PLC task:
 
 | Line | Content |
 |---|---|
@@ -804,11 +819,11 @@ the SPI bus (CS G10, kept high). The backlight is P7 of the PI4IOE5V6408 (active
 
 | File | Purpose |
 |---|---|
-| `src/backend/shared/firmware/hals.json` | Board entry `M5Stack StamPLC` (core `esp32:esp32`, FQBN options `CDCOnBoot=cdc`, `USBMode=hwcdc`, `FlashSize=8M`, `PartitionScheme=default_8MB`); UARTs `Serial` and `Serial1`, RS485 enable pin `Serial1: 46`; network interfaces `Wi-Fi` and `Ethernet`; time zone `STAMPLC_TZ`; automatic Ethernet `MBTCP_WIFI_ETH_AUTO` |
+| `src/backend/shared/firmware/hals.json` | Board entry `M5Stack StamPLC` (core `esp32:esp32`, FQBN options `CDCOnBoot=cdc`, `USBMode=hwcdc`, `FlashSize=8M`, `PartitionScheme=default_8MB`); UARTs `Serial` and `Serial1`, RS485 enable pin `Serial1: 46`; network interfaces `Wi-Fi` and `Ethernet`; time zone `STAMPLC_TZ`; automatic Ethernet `MBTCP_WIFI_ETH_AUTO`; W5500 through the ESP32 core's driver `MBETH_ESP_SPI` and its pins |
 | `resources/sources/hal/stamplc.cpp` | Hardware layer over I2C: AW9523B (inputs, relays), PI4IOE5V6408 (buttons, RGB LED), LM75B and INA226 (sensors), RX8130CE (RTC and backup charging, NTP sync over Wi-Fi or the W5500), DS18B20 on PORT.C, Unit ToF (VL53L0X) and Unit ENV-III (SHT30, QMP6988) on PORT.A detected automatically, ST7789V2 status display (M5GFX) with the RUN/STOP state and a selectable bottom line; secure OTA over Wi-Fi or the W5500 (Wi-Fi password, or `MBTCP_UPLOAD_PWD` on Ethernet projects; own protocol: challenge-response, encrypted transfer, SHA-256 check; only in STOP); minimal page over Ethernet served from the PLC task without waiting (`/`, `/reto`, `/mando`, `/fwinicio`, `POST /firmware`); status page in the browser over Wi-Fi (HTTP port 80, `/` and `/estado.json`; RUN/STOP, RTC setting, program upload and Wi-Fi network setup with the Wi-Fi password through `/reto`, `/mando`, `/fwinicio`, `POST /firmware` and `/red`; network stored in NVS, A + C rescue at power-up; own access point `StamPLC-XXXX` at 192.168.4.1 with B at power-up or after 5 min without a network, `/redes` scan); RS485 pins of `Serial1`; W5500 on the StamPLC-Bus (chip select, link state; with Ethernet the display image is sent from the PLC task so it never meets the W5500 on the bus) |
 | `src/backend/shared/packages/arduino-dependencies.ts` | Adds `M5GFX@0.3.1` and `VL53L0X@1.3.1` to the libraries the editor installs at startup |
 | `resources/sources/Baremetal/modbus_tcp.h` | Board option `MBTCP_WIFI_ETH_AUTO`: builds Wi-Fi and the WIZnet Ethernet library together (generic boards only) |
-| `resources/sources/Baremetal/modbus_tcp.cpp` | With `MBTCP_WIFI_ETH_AUTO`: at start-up use the SPI Ethernet module if it has a cable, otherwise Wi-Fi; the Modbus TCP server listens on the one chosen. Fix for any ESP32 board with an SPI Ethernet module: with no MAC in the project, use one derived from the chip's factory MAC instead of an invalid one (with which DHCP never answers). Weak hook `mbtcp_wifi_begin_override()`: a board can start Wi-Fi with a network it stores itself (the StamPLC's web page); other boards keep the compiled network |
+| `resources/sources/Baremetal/modbus_tcp.cpp` | With `MBETH_ESP_SPI` and Ethernet: the SPI module (W5500) through the ESP32 core's ETH driver (no INT pin, shared Arduino SPI bus), and the same Modbus server as the ESP32 boards with their own Ethernet. With `MBTCP_WIFI_ETH_AUTO`: at start-up use the SPI Ethernet module if it has a cable, otherwise Wi-Fi; the Modbus TCP server listens on the one chosen. Fix for any ESP32 board with an SPI Ethernet module: with no MAC in the project, use one derived from the chip's factory MAC instead of an invalid one (with which DHCP never answers). Weak hook `mbtcp_wifi_begin_override()`: a board can start Wi-Fi with a network it stores itself (the StamPLC's web page); other boards keep the compiled network |
 | `tools/stamplc/set_network.py` | Sets the project's network (Wi-Fi or Ethernet, DHCP or fixed address, upload password on Ethernet) in `devices/configuration.json` |
 | `tools/stamplc/upload_ota.py` | Uploads the compiled program over the network (OTA, Wi-Fi or Ethernet): stops the PLC over Modbus TCP, sends the firmware encrypted and authenticated, waits for the restart |
 | `tools/stamplc/set_rtc_time.py` | Sets the RTC from a computer over Modbus TCP |

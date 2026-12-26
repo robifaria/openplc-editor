@@ -63,8 +63,10 @@ Firmware size with everything: about 1.11 MB of 3.3 MB (`default_8MB`, two OTA s
 - **Buses:** internal I2C `Wire` (SDA G13, SCL G15; AW9523B 0x59, PI4IOE5V6408 0x43, LM75B
   0x48, INA226 0x40, RX8130CE 0x32), PORT.A I2C `Wire1` (SDA G2, SCL G1), SPI shared by the
   display and the W5500 (SCK G7, MOSI G8, MISO G9; display CS G12, W5500 CS G11; with
-  Ethernet in use the frame is pushed from the PLC task every 500 ms; on Wi-Fi the display
-  task pushes it itself and redraws within 50 ms of an IN/OUT change, see `displayDirect()`),
+  the WIZnet library in use (automatic mode on Ethernet) the frame is pushed from the PLC
+  task every 500 ms; otherwise the display task pushes it itself and redraws within 50 ms
+  of an IN/OUT change, see `displayDirect()`; with the ESP32 ETH driver the W5500 and the
+  display share the Arduino SPI bus lock),
   1-Wire on G5 (optionally powered from G4), read by the `stamplc_ds` task on core 0,
   RS485 on
   `Serial1` (RX G39, TX G0, DE G46). Shared reset G3 (expanders + display), pulsed by the HAL.
@@ -192,14 +194,42 @@ powers the probe; `4` = G4 driven high to power it),
 
 ## Pending
 
-- Full status page over Ethernet without touching the PLC scan: the W5500 through the
-  ESP-IDF driver (lwIP, core 0) instead of the Arduino `Ethernet` library. Check first
-  that it works without the INT pin, and the bus sharing with the display.
+- W5500 through the ESP32 ETH driver, stage 2: the automatic mode (Wi-Fi project, cable at
+  start-up) with the same driver and one Modbus server; stage 3: remove what only the
+  WIZnet library needed (minimal page, `otaEthPoll`, NTP over the W5500, frame pushed
+  from the PLC task) and keep the scan-time measure as an option. Ethernet-only: cable
+  plugged in after start-up, not tested.
 - Modbus master over RS485, CAN, microSD.
 
 ## Last state
 
-Last module: the DS18B20 in its own task (`dsTask`, core 0). Measured from the PLC task
+Last module: W5500 through the ESP32 core's ETH driver, stage 1 (Ethernet-only projects).
+`MBETH_ESP_SPI` (+ `_CS/_SCK/_MISO/_MOSI/_IRQ/_RST`) in the board's `define` list selects, with
+`MBTCP_ETHERNET`, a new runtime route: `ETH.begin(ETH_PHY_W5500, 1, CS, -1, -1, SPI)` and
+`ETH.config()` in `mbconfig_ethernet_iface`, `WiFiServer` (lwIP) for Modbus as on the ESP32
+RMII boards, `ETH.linkUp()` in `link_up()`; `modbus_config.h` keeps it out of `MBETH_SPI`.
+Other boards do not define it. HAL: `STAMPLC_ETH_IDF`; `netUp()` (ETH or Wi-Fi has an
+address) gates the OTA and web tasks and SNTP; the full web page with `"eth":1` in
+`/estado.json` (the page hides the Wi-Fi box); the stored network, access point and scan
+only with Wi-Fi (`STAMPLC_WEB_WIFI`). Experiment before it (ETH beside Wi-Fi, W5500 on
+the router's main network, PLC scan measured from `updateOutputBuffers`): no INT pin
+needed, display and W5500 share the bus, the scan unchanged at rest and at most +1.6 ms
+with the page refreshing; the W5500 task has no core affinity.
+Boot loop after every software restart (OTA, USB upload), not after power-on or the
+reset button: `Stack canary watchpoint triggered (ipc1)`, decoded to `ipc_task` ->
+`gpio_isr_register_on_core_static` -> `esp_intr_alloc` -> `malloc` interrupted. ETH.begin()
+installs the GPIO ISR service, which ESP-IDF always does through the ipc task of the
+calling core (core 1, tiny stack); after a software restart the USB is still connected
+and its interrupts (core 1) arrive at once. Fix: `gpioIsrInstallCore0()` installs it from
+a core-0 task first (ETH then gets `ESP_ERR_INVALID_STATE`, which it accepts; the log
+shows `GPIO isr service already installed`). The HAL also soft-resets the W5500 (MR.RST)
+before the runtime starts it, since the chip keeps its state across ESP32 resets.
+Tested on the board (Ethernet-only, fixed IP .250, port 3): display `Eth`, full page,
+STOP/RUN and upload from the page with the upload password, `upload_ota.py` (STOP over
+Modbus TCP), restart after uploads without loop, NTP (`%IX1.5` = 1), fast display; Wi-Fi
+project afterwards: full page with the Wi-Fi box, STOP and upload from the page.
+
+Before that: the DS18B20 in its own task (`dsTask`, core 0). Measured from the PLC task
 (time between `updateOutputBuffers` calls, 20 ms scan): before, without the probe, one
 scan of ~176 ms every 5 s (`DallasTemperature::begin()` retries 3 times with 50 ms
 delays when it finds nothing) and, with the probe, one of ~54 ms every second

@@ -39,6 +39,11 @@ back — no knowledge of the function-code set.
     #define ETH_CLK_MODE ETH_CLOCK_GPIO0_IN     // DEFAULT VALUE YOU CAN OMIT IT
     #include <ETH.h>
     #include <WiFi.h>
+#elif defined(MBETH_ESP_SPI)
+    // SPI module (W5500) through the ESP32 core's ETH driver: an lwIP netif, so the
+    // listening socket is a WiFiServer, as on the ESP32 RMII boards.
+    #include <ETH.h>
+    #include <WiFi.h>
 #elif defined(MBTCP_ETH_ENC28J60)
     // Microchip ENC28J60. A different part with its own driver, not a WIZnet
     // variant: EthernetENC is API-compatible down to the class names, so
@@ -77,7 +82,7 @@ back — no knowledge of the function-code set.
 #endif
 
 #if defined(MBTCP_ETHERNET) && defined(MB_TCP_ACTIVE)
-#ifdef BOARD_ESP32
+#if defined(BOARD_ESP32) || defined(MBETH_ESP_SPI)
     extern WiFiServer mb_server;
 #else
     extern EthernetServer mb_server;

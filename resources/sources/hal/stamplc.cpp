@@ -27,9 +27,19 @@
 #if defined(STAMPLC_TOF) || defined(STAMPLC_ENV3)
 #define STAMPLC_PORTA  // hay algun sensor que buscar en PORT.A
 #endif
-// W5500 en el StamPLC-Bus: con el proyecto en Ethernet, o en Wi-Fi con Ethernet automatico
+// W5500 en el StamPLC-Bus. Proyecto en Ethernet con MBETH_ESP_SPI (hals.json): lo lleva el
+// controlador del ESP32 (ETH, lwIP en el nucleo 0), que arranca el runtime; la web, la
+// subida y la hora van como por Wi-Fi.
+#if defined(MBTCP_ETHERNET) && defined(MBETH_ESP_SPI)
+#define STAMPLC_ETH_IDF
+#include <SPI.h>
+#include <ETH.h>
+#include <driver/gpio.h>
+#endif
+// Si no, con la libreria WIZnet: proyecto en Ethernet, o en Wi-Fi con Ethernet automatico
 // (MBTCP_WIFI_ETH_AUTO: si al arrancar hay cable, se usa Ethernet).
-#if defined(MBTCP_ETHERNET) || (defined(MBTCP_WIFI) && defined(MBTCP_WIFI_ETH_AUTO))
+#if !defined(STAMPLC_ETH_IDF) && \
+    (defined(MBTCP_ETHERNET) || (defined(MBTCP_WIFI) && defined(MBTCP_WIFI_ETH_AUTO)))
 #define STAMPLC_W5500
 #include <SPI.h>
 #include <Ethernet.h>  // libreria WIZnet, como M5Stack
@@ -51,13 +61,22 @@ inline bool netIsEthernet() {
 #endif
 }
 
+// La red en uso tiene IP (para empezar a escuchar o a pedir la hora)
+inline bool netUp() {
+#if defined(STAMPLC_ETH_IDF)
+  return ETH.linkUp() && ETH.localIP() != IPAddress(0, 0, 0, 0);
+#else
+  return WiFi.status() == WL_CONNECTED;
+#endif
+}
+
 extern "C" {
 #include "openplc.h"
 }
 
 // OTA: subir el firmware por red con tools/stamplc/upload_ota.py. Solo con el PLC en STOP.
-// Por Wi-Fi la atiende su propia tarea; si la placa arranco por Ethernet (Ethernet
-// automatico, o proyecto solo Ethernet), la tarea del PLC por el W5500 (otaEthPoll).
+// La atiende su propia tarea (Wi-Fi, o Ethernet con ETH); con la libreria WIZnet (Ethernet
+// automatico), la tarea del PLC por el W5500 (otaEthPoll).
 // STAMPLC_NO_OTA la quita del firmware.
 // Proyecto en Wi-Fi: la contrasena del Wi-Fi. Proyecto solo Ethernet: la contrasena de
 // subida (upload_password en la red del proyecto, que el editor pasa como MBTCP_UPLOAD_PWD).
@@ -73,10 +92,14 @@ extern "C" {
 #include <esp_random.h>
 #include <esp_mac.h>
 #endif
-// Pagina web de estado en http://IP/, por Wi-Fi; con OTA, tambien RUN/STOP y hora con contrasena.
-// STAMPLC_NO_WEB la quita.
-#if defined(MBTCP_WIFI) && !defined(STAMPLC_NO_WEB)
+// Pagina web de estado en http://IP/, por Wi-Fi o por Ethernet con ETH; con OTA, tambien
+// RUN/STOP, hora y subida con contrasena. La red guardada, el Wi-Fi propio y la busqueda de
+// redes, solo con Wi-Fi (STAMPLC_WEB_WIFI). STAMPLC_NO_WEB la quita.
+#if (defined(MBTCP_WIFI) || defined(STAMPLC_ETH_IDF)) && !defined(STAMPLC_NO_WEB)
 #define STAMPLC_WEB
+#endif
+#if defined(STAMPLC_WEB) && defined(MBTCP_WIFI)
+#define STAMPLC_WEB_WIFI
 #endif
 // Por Ethernet, pagina minima (STOP, RUN y subir programa) con la contrasena de la subida
 #if defined(STAMPLC_OTA) && defined(STAMPLC_W5500) && !defined(STAMPLC_NO_WEB)
@@ -375,7 +398,7 @@ int16_t g_temp_dc = 0;   // decimas de grado C
 uint16_t g_vin_mv = 0;   // mV
 int16_t g_cur_ma = 0;    // mA, salida del conector IO (getIoSocketOutputCurrent en M5StamPLC)
 volatile int16_t g_wifi_rssi = 0;  // dBm de la senal Wi-Fi; 0 = sin conexion
-#if defined(STAMPLC_WEB) && defined(STAMPLC_OTA)
+#if defined(STAMPLC_WEB_WIFI) && defined(STAMPLC_OTA)
 volatile bool g_ap_active = false;  // Wi-Fi propio de configuracion encendido (192.168.4.1)
 char g_ap_name[24] = "";            // "StamPLC-XXXX"
 #endif
@@ -647,9 +670,13 @@ void ntpUpdate(uint32_t now) {
     ntpEthUpdate(now);
   } else
 #endif
-  if (!g_ntp_started && WiFi.status() == WL_CONNECTED) {
+  if (!g_ntp_started && netUp()) {
     sntp_set_time_sync_notification_cb(ntpOnSync);
+#if defined(STAMPLC_ETH_IDF)
+    const IPAddress gw = ETH.gatewayIP();
+#else
     const IPAddress gw = WiFi.gatewayIP();
+#endif
     if (gw != IPAddress(0, 0, 0, 0)) {
       strlcpy(g_ntp_gw, gw.toString().c_str(), sizeof(g_ntp_gw));
       configTzTime(STAMPLC_TZ, g_ntp_gw, STAMPLC_NTP_SERVER1, STAMPLC_NTP_SERVER2);
@@ -1169,6 +1196,10 @@ void drawStatus(LovyanGFX &g) {
   const bool eth        = netIsEthernet();
   const bool eth_cable  = g_eth_link;
   const uint32_t eth_ip = g_eth_ip;
+#elif defined(STAMPLC_ETH_IDF)
+  const bool eth        = true;
+  const bool eth_cable  = ETH.linkUp();
+  const uint32_t eth_ip = static_cast<uint32_t>(ETH.localIP());
 #else
   const bool eth        = false;
   const bool eth_cable  = false;
@@ -1176,7 +1207,7 @@ void drawStatus(LovyanGFX &g) {
 #endif
   const bool connected = eth ? (eth_cable && eth_ip != 0) : WiFi.status() == WL_CONNECTED;
   const bool wifi_off  = eth ? !eth_cable : WiFi.getMode() == WIFI_MODE_NULL;
-#if defined(STAMPLC_WEB) && defined(STAMPLC_OTA)
+#if defined(STAMPLC_WEB_WIFI) && defined(STAMPLC_OTA)
   const bool ap        = !eth && g_ap_active;  // Wi-Fi propio encendido
 #else
   const bool ap        = false;
@@ -1764,12 +1795,12 @@ template <class C> static void otaSession(C &c, const char *password) {
 // Tarea propia en el nucleo 0: una subida tarda unos segundos y asi el ciclo del PLC
 // (nucleo 1) no se detiene. El puerto solo esta abierto con el PLC en STOP y el Wi-Fi
 // conectado; en RUN se cierra.
-#if defined(MBTCP_WIFI)
+#if defined(MBTCP_WIFI) || defined(STAMPLC_ETH_IDF)
 void otaTask(void *) {
   static WiFiServer server(OTA_PORT);
   bool listening = false;
   for (;;) {
-    bool can = WiFi.status() == WL_CONNECTED && otaPlcStopped();
+    bool can = netUp() && otaPlcStopped();
 #if defined(STAMPLC_W5500)
     if (netIsEthernet()) can = false;
 #endif
@@ -1808,7 +1839,7 @@ void otaStartTask() {
   memcpy(g_ota_salt, h, sizeof(g_ota_salt));
   g_ota_salt_ready = true;
   xTaskCreatePinnedToCore(otaKeyTask, "stamplc_key", 6144, nullptr, 1, nullptr, 0);
-#if defined(MBTCP_WIFI)
+#if defined(MBTCP_WIFI) || defined(STAMPLC_ETH_IDF)
   xTaskCreatePinnedToCore(otaTask, "stamplc_ota", 8192, nullptr, 1, nullptr, 0);
 #endif
 }
@@ -1920,7 +1951,7 @@ a{color:#64b5f6}
 <div class="row" style="margin-top:10px"><input id="fw" type="file" accept=".bin">
 <button class="b HORA" onclick="fwup()">Subir programa</button></div>
 <p id="msg" class="off"></p></section>
-<section><h2>Red Wi-Fi</h2><table><tr><td>Origen</td><td id="netsrc"></td></tr></table>
+<section id="wifisec"><h2>Red Wi-Fi</h2><table><tr><td>Origen</td><td id="netsrc"></td></tr></table>
 <div class="grid">
 <label>Red (SSID)<input id="nssid"></label>
 <label>Contrase&ntilde;a del Wi-Fi<input id="npw" type="password" placeholder="vac&iacute;a = la actual" autocomplete="new-password"></label>
@@ -1957,7 +1988,8 @@ async function tick(){
   dots("in","in",8,j.in);dots("out","out",4,j.out);dots("btn","btn",3,j.btn,["A","B","C"]);
   set("temp",dec(j.temp,"&deg;C"));set("vin",(j.vin/1000).toFixed(2).replace(".",",")+" V");set("cur",j.cur+" mA");
   set("hora",j.rtc?String(Math.floor(j.hhmm/100)).padStart(2,"0")+":"+String(j.hhmm%100).padStart(2,"0")+" "+(D[j.wday]||""):off("sin hora"));
-  set("net",(j.sta===0&&j.ap?"Wi-Fi propio "+j.ap+" \u00b7 ":"")+j.ip+(j.sta===0?"":" ("+j.rssi+" dBm)")+(j.sta&&j.ap?" \u00b7 y Wi-Fi propio "+j.ap:""));set("up",up(j.up));
+  if(j.eth){document.getElementById("wifisec").style.display="none";document.getElementById("pw").placeholder="Contrase\u00f1a de subida"}
+  set("net",j.eth?j.ip+" (Ethernet)":(j.sta===0&&j.ap?"Wi-Fi propio "+j.ap+" \u00b7 ":"")+j.ip+(j.sta===0?"":" ("+j.rssi+" dBm)")+(j.sta&&j.ap?" \u00b7 y Wi-Fi propio "+j.ap:""));set("up",up(j.up));
   if(j.ssid!==undefined){set("netsrc",["Proyecto","Guardada desde la web","En prueba (sin confirmar)"][j.red]||"");
    if(!NETF){NETF=1;const g=x=>document.getElementById(x);g("nssid").value=j.ssid;g("ndhcp").checked=!!j.dhcp;g("nip").value=j.ip;g("ngw").value=j.gw;g("nmk").value=j.mk;g("ndn").value=j.dn;dh()}}
   set("ds",!j.ds.on?off("no activada"):j.ds.ok?dec(j.ds.t,"&deg;C"):off("sin lectura"));
@@ -2121,7 +2153,7 @@ void webSend(C &c, const char *status, const char *type, const char *body, size_
   }
 }
 
-#if defined(STAMPLC_WEB) && defined(STAMPLC_OTA)
+#if defined(STAMPLC_WEB_WIFI) && defined(STAMPLC_OTA)
 // Red guardada desde la web (NVS "stamplc_net": "cfg" = confirmada, "new" = por probar)
 struct NetCfg {
   char ssid[33];
@@ -2163,6 +2195,9 @@ void webSendStatus(WiFiClient &c) {
       -1;
 #endif
   const bool run = runtime_get_plc_state() == PLC_STATE_RUNNING;
+#if defined(STAMPLC_ETH_IDF)
+  const String ip = ETH.localIP().toString();
+#else
   const bool sta = WiFi.status() == WL_CONNECTED;
   bool ap = false;
   const char *ap_name = "";
@@ -2171,6 +2206,7 @@ void webSendStatus(WiFiClient &c) {
   if (ap) ap_name = g_ap_name;
 #endif
   const String ip = (!sta && ap) ? WiFi.softAPIP().toString() : WiFi.localIP().toString();
+#endif
 #if defined(STAMPLC_TOF)
   const int tof_on = g_tof_present ? 1 : 0, tof_ok = g_tof_ok ? 1 : 0, tof_mm = g_tof_mm;
 #else
@@ -2182,6 +2218,7 @@ void webSendStatus(WiFiClient &c) {
 #else
   const int env_on = 0, env_ok = 0, env_t = 0, env_h = 0, env_p = 0;
 #endif
+#if !defined(STAMPLC_ETH_IDF)
   static const uint8_t k_proj_ip[] = {MBTCP_IP};
   bool dhcp = sizeof(k_proj_ip) < 4;  // el proyecto sin IP fija usa DHCP
   int red = 0;
@@ -2193,6 +2230,7 @@ void webSendStatus(WiFiClient &c) {
   webJsonStr(ssid, sizeof(ssid), WiFi.SSID().c_str());
   const String gw = WiFi.gatewayIP().toString(), mk = WiFi.subnetMask().toString(),
                dn = WiFi.dnsIP().toString();
+#endif
   char b[768];
   int n = snprintf(b, sizeof(b),
       "{\"run\":%d,\"ota\":%d,\"ip\":\"%s\",\"rssi\":%d,\"rtc\":%d,\"hhmm\":%u,\"wday\":%u,"
@@ -2206,12 +2244,18 @@ void webSendStatus(WiFiClient &c) {
       static_cast<int>(g_cur_ma), static_cast<unsigned long>(millis() / 1000UL),
       g_ds_enabled ? 1 : 0, g_ds_ok ? 1 : 0, static_cast<int>(g_ds_temp_dc),
       tof_on, tof_ok, tof_mm, env_on, env_ok, env_t, env_h, env_p);
+#if defined(STAMPLC_ETH_IDF)
+  if (n > 1 && n < static_cast<int>(sizeof(b))) {  // con Ethernet, solo la marca
+    n += snprintf(b + n - 1, sizeof(b) - n + 1, ",\"eth\":1}") - 1;
+  }
+#else
   if (n > 1 && n < static_cast<int>(sizeof(b))) {  // se anade la red antes de la llave final
     n += snprintf(b + n - 1, sizeof(b) - n + 1,
                   ",\"red\":%d,\"ssid\":\"%s\",\"dhcp\":%d,\"gw\":\"%s\",\"mk\":\"%s\",\"dn\":\"%s\","
                   "\"sta\":%d,\"ap\":\"%s\"}",
                   red, ssid, dhcp ? 1 : 0, gw.c_str(), mk.c_str(), dn.c_str(), sta ? 1 : 0, ap_name) - 1;
   }
+#endif
   webSend(c, "200 OK", "application/json", b, n > 0 ? static_cast<size_t>(n) : 0);
 }
 
@@ -2372,7 +2416,7 @@ static void webSendError(C &c, const char *e) {
 // --- Red Wi-Fi guardada desde la web ---
 #define STAMPLC_STR2(...) #__VA_ARGS__
 #define STAMPLC_STR(...) STAMPLC_STR2(__VA_ARGS__)
-#if defined(STAMPLC_WEB)  // red guardada, Wi-Fi propio y busqueda de redes: solo Wi-Fi
+#if defined(STAMPLC_WEB_WIFI)  // red guardada, Wi-Fi propio y busqueda de redes: solo Wi-Fi
 #ifndef MBTCP_SSID
 #define MBTCP_SSID ""
 #endif
@@ -2718,7 +2762,7 @@ static void webCommand(C &c, const char *query) {
   uint32_t value = 0;
   if (strcmp(cmd, "run") == 0 && val[0] == '\0') what = CMD_RUN;
   else if (strcmp(cmd, "stop") == 0 && val[0] == '\0') what = CMD_STOP;
-#if defined(STAMPLC_WEB)
+#if defined(STAMPLC_WEB_WIFI)
   else if (strcmp(cmd, "redproy") == 0 && val[0] == '\0') what = CMD_NET_PROJECT;
 #endif
   else if (strcmp(cmd, "hora") == 0) {
@@ -2766,7 +2810,7 @@ static void webCommand(C &c, const char *query) {
     return;
   }
   g_ota_fails = 0;
-#if defined(STAMPLC_WEB)
+#if defined(STAMPLC_WEB_WIFI)
   if (what == CMD_NET_PROJECT) {  // borrar la red guardada y volver a la del proyecto (en STOP)
     if (!otaPlcStopped()) { webSendError(c, "run"); return; }
     netCfgClearAll();
@@ -2917,11 +2961,11 @@ void webTask(void *) {
   static WiFiServer server(WEB_PORT);
   bool listening = false;
   for (;;) {
-#if defined(STAMPLC_OTA)
+#if defined(STAMPLC_WEB_WIFI) && defined(STAMPLC_OTA)
     apWatch();
 #endif
-    bool can = WiFi.status() == WL_CONNECTED;
-#if defined(STAMPLC_OTA)
+    bool can = netUp();
+#if defined(STAMPLC_WEB_WIFI) && defined(STAMPLC_OTA)
     if (g_ap_active) can = true;
 #endif
 #if defined(STAMPLC_W5500)
@@ -2936,6 +2980,8 @@ void webTask(void *) {
     }
 #if defined(STAMPLC_OTA)
     webFwExpire();
+#endif
+#if defined(STAMPLC_WEB_WIFI) && defined(STAMPLC_OTA)
     netCfgWatch();
 #endif
     if (listening) {
@@ -2944,7 +2990,7 @@ void webTask(void *) {
         char path[32], query[448];
         bool post = false;
         if (webReadRequest(client, path, sizeof(path), query, sizeof(query), post)) {
-#if defined(STAMPLC_OTA)
+#if defined(STAMPLC_WEB_WIFI) && defined(STAMPLC_OTA)
           // Llega por la red en prueba (no por el Wi-Fi propio): se queda
           if (WiFi.status() == WL_CONNECTED && client.localIP() == WiFi.localIP()) netCfgConfirm();
 #endif
@@ -2966,6 +3012,8 @@ void webTask(void *) {
             webCommand(client, query);
           } else if (strcmp(path, "/fwinicio") == 0) {
             webFwStart(client, query);
+#endif
+#if defined(STAMPLC_WEB_WIFI) && defined(STAMPLC_OTA)
           } else if (strcmp(path, "/red") == 0) {
             webNetSave(client, query);
           } else if (strcmp(path, "/redes") == 0) {
@@ -3140,7 +3188,7 @@ static void webEthPoll() {
 #endif
 } // namespace
 
-#if defined(STAMPLC_WEB) && defined(STAMPLC_OTA)
+#if defined(STAMPLC_WEB_WIFI) && defined(STAMPLC_OTA)
 // modbus_tcp.cpp: arranca el Wi-Fi con la red guardada desde la pagina web, si la hay
 extern "C" bool mbtcp_wifi_begin_override(void) { return netCfgBegin(); }
 #endif
@@ -3151,6 +3199,51 @@ uint8_t pinMask_DOUT[4] = {0, 1, 2, 3};
 uint8_t pinMask_AOUT[1] = {0};
 
 extern "C" uint8_t set_hardware_pwm(uint8_t, float, float);
+
+#if defined(STAMPLC_ETH_IDF)
+// Reinicio por software del W5500 (MR.RST): al reiniciarse el ESP32 el W5500 sigue encendido
+// y conserva su estado; asi el controlador lo encuentra como recien encendido. Primero se
+// sube CS, por si el reinicio corto una transferencia a medias.
+static uint8_t w5500Mr(uint8_t ctl, uint8_t val) {
+  SPI.beginTransaction(SPISettings(8000000, MSBFIRST, SPI_MODE0));
+  digitalWrite(MBETH_ESP_SPI_CS, LOW);
+  SPI.transfer(0x00);  // direccion 0x0000: MR
+  SPI.transfer(0x00);
+  SPI.transfer(ctl);   // 0x04 escribir / 0x00 leer, registros comunes
+  const uint8_t r = SPI.transfer(val);
+  digitalWrite(MBETH_ESP_SPI_CS, HIGH);
+  SPI.endTransaction();
+  return r;
+}
+
+// El servicio de interrupciones de los GPIO se instala a traves de la tarea "ipc" del nucleo
+// que lo pide, que tiene muy poca pila. Si lo pide ETH (nucleo 1) justo tras un reinicio por
+// software, las interrupciones del USB (nucleo 1, conectado desde antes) pueden desbordarla.
+// Se instala aqui desde el nucleo 0, y ETH lo encuentra ya instalado.
+static volatile bool g_gpio_isr_done = false;
+static void gpioIsrTask(void *) {
+  gpio_install_isr_service(0);
+  g_gpio_isr_done = true;
+  vTaskDelete(nullptr);
+}
+
+static void gpioIsrInstallCore0() {
+  xTaskCreatePinnedToCore(gpioIsrTask, "stamplc_isr", 3072, nullptr, 5, nullptr, 0);
+  const uint32_t t0 = millis();
+  while (!g_gpio_isr_done && millis() - t0 < 500) delay(1);
+}
+
+static void w5500SoftReset() {
+  pinMode(MBETH_ESP_SPI_CS, OUTPUT);
+  digitalWrite(MBETH_ESP_SPI_CS, HIGH);
+  delayMicroseconds(50);
+  SPI.begin(MBETH_ESP_SPI_SCK, MBETH_ESP_SPI_MISO, MBETH_ESP_SPI_MOSI, -1);
+  w5500Mr(0x04, 0x80);
+  const uint32_t t0 = millis();
+  uint8_t mr = 0x80;
+  while (((mr = w5500Mr(0x00, 0x00)) & 0x80) && millis() - t0 < 20) delay(1);
+}
+#endif
 
 void hardwareInit() {
   // Reset de G3: reinicia a la vez el AW9523B, el PI4IOE5V6408 y la pantalla. Lo da el HAL
@@ -3164,6 +3257,10 @@ void hardwareInit() {
 
 #if !defined(STAMPLC_NO_DISPLAY)
   displayInit();
+#endif
+#if defined(STAMPLC_ETH_IDF)
+  gpioIsrInstallCore0();
+  w5500SoftReset();
 #endif
 
 #if defined(STAMPLC_W5500)
@@ -3224,7 +3321,7 @@ void hardwareInit() {
   if (!g_pi4ioe_ok) {
     Serial.println("[HAL:StamPLC] Error inicializando PI4IOE5V6408 en 0x43");
   }
-#if defined(STAMPLC_WEB) && defined(STAMPLC_OTA)
+#if defined(STAMPLC_WEB_WIFI) && defined(STAMPLC_OTA)
   netCfgRescueCheck();  // A y C pulsados al encender: se borra la red guardada desde la web
 #endif
 

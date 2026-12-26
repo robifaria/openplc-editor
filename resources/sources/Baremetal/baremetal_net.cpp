@@ -14,7 +14,7 @@ unrecognised target is a hard #error rather than a fallback.
 
 #include "opcua_log.h"
 
-#if BM_NET_MASTER_SLOTS > 0 && defined(BOARD_ESP32) && defined(MBTCP_ETHERNET)
+#if BM_NET_MASTER_SLOTS > 0 && (defined(BOARD_ESP32) || defined(MBETH_ESP_SPI)) && defined(MBTCP_ETHERNET)
     #include <ETH.h>
 #endif
 
@@ -428,7 +428,7 @@ bool link_up()
 {
 #if defined(BOARD_LOGO8)
     return true;
-#elif defined(BOARD_ESP32) && defined(MBTCP_ETHERNET)
+#elif (defined(BOARD_ESP32) || defined(MBETH_ESP_SPI)) && defined(MBTCP_ETHERNET)
     return ETH.linkUp() && ETH.localIP() != IPAddress((uint32_t)0);
 #elif defined(BOARD_ESP32)
     return WiFi.status() == WL_CONNECTED && WiFi.STA.connected() && WiFi.STA.linkUp() &&

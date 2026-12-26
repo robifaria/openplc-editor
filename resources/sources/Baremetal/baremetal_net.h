@@ -184,6 +184,14 @@ private:
         #define BM_NET_MBED_NETWORK() (Ethernet.getNetwork())
     #endif
 
+#elif defined(MBETH_ESP_SPI) && defined(MBTCP_ETHERNET)
+    // SPI module (W5500) under the ESP32 core's ETH driver: an lwIP netif, so the
+    // same WiFiServer/WiFiClient and raw-lwIP connect as the ESP32's own MAC.
+    #include <WiFi.h>
+    typedef WiFiServer bm_server_impl_t;
+    typedef WiFiClient bm_client_impl_t;
+    #define BM_NET_CONNECT BM_NET_CONNECT_LWIP
+
 #elif defined(MBETH_SPI)
     // Generic SPI Ethernet module. Reached only by targets that genuinely use
     // one, because every chip with its own MAC is named above. Which driver

@@ -86,7 +86,10 @@ it must reach a TU through exactly one path: this header.
 // wrong for WiFiS3 and the esp32 core (both differ from mbed's). That needs a
 // board on the bench to verify against and is deliberately not attempted here.
 // ---------------------------------------------------------------------------
-#if defined(MBTCP_ETHERNET) && !defined(MBETH_SPI) && !defined(MBETH_MBED_LWIP)
+// MBETH_ESP_SPI: an ESP32 with an SPI module (W5500) driven by the core's own ETH driver,
+// an lwIP netif like Wi-Fi -- not the WIZnet library, so it is not MBETH_SPI either.
+#if defined(MBTCP_ETHERNET) && !defined(MBETH_SPI) && !defined(MBETH_MBED_LWIP) && \
+    !defined(MBETH_ESP_SPI)
 #  if defined(BOARD_LOGO8) || defined(BOARD_ESP32)
      // On-chip MAC. Named branches own these; neither MBETH_* applies.
 #  elif defined(BOARD_PORTENTA)

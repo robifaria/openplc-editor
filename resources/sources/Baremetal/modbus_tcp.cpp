@@ -21,7 +21,7 @@ modbus_tcp.cpp - Modbus TCP transport (Ethernet / WiFi / ESP ETH)
 #endif
 
 #if defined(MBTCP_ETHERNET) && defined(MB_TCP_ACTIVE)
-#ifdef BOARD_ESP32
+#if defined(BOARD_ESP32) || defined(MBETH_ESP_SPI)
     WiFiServer mb_server(MBTCP_PORT);
 	WiFiClient mb_serverClients[MAX_SRV_CLIENTS];
 #else
@@ -121,7 +121,20 @@ extern "C" __attribute__((weak)) bool mbtcp_wifi_begin_override(void) { return f
 void mbconfig_ethernet_iface(uint8_t *mac, uint8_t *ip, uint8_t *dns, uint8_t *gateway, uint8_t *subnet)
 {
     #ifdef MBTCP_ETHERNET
-        #ifdef BOARD_ESP32
+        #if defined(MBETH_ESP_SPI)
+            // SPI module (W5500) through the core's ETH driver, on the Arduino SPI bus and
+            // its lock, shared with whatever else the board has on it. IRQ -1: no INT
+            // pin, the driver polls the chip every 10 ms. MAC: the chip's Ethernet MAC.
+            SPI.begin(MBETH_ESP_SPI_SCK, MBETH_ESP_SPI_MISO, MBETH_ESP_SPI_MOSI, -1);
+            ETH.begin(ETH_PHY_W5500, 1, MBETH_ESP_SPI_CS, MBETH_ESP_SPI_IRQ, MBETH_ESP_SPI_RST, SPI);
+            if (ip != NULL)
+            {
+                const IPAddress gw = gateway != NULL ? IPAddress(gateway) : IPAddress((uint32_t)0);
+                const IPAddress sn = subnet != NULL ? IPAddress(subnet) : IPAddress(255, 255, 255, 0);
+                const IPAddress dn = dns != NULL ? IPAddress(dns) : gw;
+                ETH.config(IPAddress(ip), gw, sn, dn);
+            }
+        #elif defined(BOARD_ESP32)
 
             ETH.begin();
 
@@ -334,7 +347,7 @@ static void serve_client(C &client)
 void handle_tcp()
 {
     #ifdef MBTCP_ETHERNET
-        #ifdef BOARD_ESP32
+        #if defined(BOARD_ESP32) || defined(MBETH_ESP_SPI)
             WiFiClient client = mb_server.available();
         #else
             EthernetClient client = mb_server.available();
@@ -356,10 +369,13 @@ void handle_tcp()
 
     //ESP and Portenta boards have a slightly different implementation of the WiFi/Ethernet API - therefore their specific
     //code lies below
-    #if (defined(BOARD_ESP8266) || defined(BOARD_ESP32) || defined(BOARD_PORTENTA)) || defined(BOARD_PICOW) && (defined(MBTCP_WIFI) || defined(MBTCP_ETHERNET))
+    #if (defined(BOARD_ESP8266) || defined(BOARD_ESP32) || defined(BOARD_PORTENTA) || \
+         (defined(MBETH_ESP_SPI) && defined(MBTCP_ETHERNET))) || \
+        defined(BOARD_PICOW) && (defined(MBTCP_WIFI) || defined(MBTCP_ETHERNET))
 
 
-        #if defined(BOARD_PORTENTA) || defined(BOARD_PICOW) || (defined(BOARD_ESP32) && defined(MBTCP_ETHERNET))
+        #if defined(BOARD_PORTENTA) || defined(BOARD_PICOW) || \
+            ((defined(BOARD_ESP32) || defined(MBETH_ESP_SPI)) && defined(MBTCP_ETHERNET))
         if (client)
         #else
         if (mb_server.hasClient())
@@ -369,7 +385,8 @@ void handle_tcp()
             {
                 if (!mb_serverClients[i]) //equivalent to !serverClients[i].connected()
                 {
-                    #if defined(BOARD_PORTENTA) || defined(BOARD_PICOW) || defined(BOARD_ESP32) && defined(MBTCP_ETHERNET)
+                    #if defined(BOARD_PORTENTA) || defined(BOARD_PICOW) || \
+                        (defined(BOARD_ESP32) || defined(MBETH_ESP_SPI)) && defined(MBTCP_ETHERNET)
                     mb_serverClients[i] = client;
                     #else
                     mb_serverClients[i] = mb_server.available();
