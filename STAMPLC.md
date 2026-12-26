@@ -502,7 +502,7 @@ Open `http://` followed by the board's IP (for example `http://192.168.1.50/`) i
 browser on a phone or computer in the same network. The page shows the PLC state (RUN,
 STOP or OTA), the inputs, relays and buttons, the board temperature, supply voltage and
 IO socket current, the RTC time, the IP and Wi-Fi signal, the time since start-up, and the
-DS18B20, Unit ToF and Unit ENV-III readings. It refreshes twice a second (the next
+DS18B20, Unit ToF and Unit ENV-III readings. It refreshes four times a second (the next
 request goes out only when the previous answer has arrived).
 
 The page has three tabs: *Estado* (all of the above), *Control* (password, RUN/STOP, clock

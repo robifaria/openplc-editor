@@ -200,7 +200,6 @@ compile error). Switches written as `"NAME 0"` (all at 0): `STAMPLC_NO_DISPLAY`,
 - Not tested: Ethernet-only with the cable plugged in after start-up; automatic mode with
   no W5500 on the bus.
 - `tools/stamplc/set_pins.py`: write the StamPLC pin mapping into a project (keeping aliases).
-- Status page refresh every 0.25 s.
 - Modbus master over RS485, CAN, microSD.
 
 ## Last state
@@ -213,6 +212,9 @@ Ethernet is used without `MBETH_ESP_SPI`. Build switches 0/1 in `hals.json` (see
 with the new optional scan measure `STAMPLC_CYCLE_STATS`. Tested on the board: compile, Wi-Fi
 project without cable (display, page, STOP/RUN) and with cable (`Eth`, page without the
 Wi-Fi tab, STOP/RUN). Measured over Ethernet: `/estado.json` answers in 50-90 ms.
+Then: the page asks for `/estado.json` every 250 ms instead of 500 ms. Measured on the
+board over Ethernet (Chrome HAR, 41 requests): one every 303-346 ms, answer 51-93 ms, none
+lost.
 
 Before that: status page with tabs (*Estado*, *Control*, *Red Wi-Fi*) and responsive layout.
 Only the HTML, CSS and JavaScript of `WEB_PAGE_A`/`WEB_PAGE_B` change: `<nav>` with three

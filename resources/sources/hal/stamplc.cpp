@@ -1960,7 +1960,7 @@ async function scan(){
   m.textContent=l.length?l.length+" redes: toca una para elegirla":"No se ha encontrado ninguna red"}
  catch(e){m.textContent="Sin respuesta de la placa"}
 }
-tab(TAB);(async function loop(){await tick();setTimeout(loop,500)})();
+tab(TAB);(async function loop(){await tick();setTimeout(loop,250)})();
 </script></body></html>
 )HTML";
 #endif
