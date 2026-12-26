@@ -1903,7 +1903,7 @@ section{background:#1b1b1b;border-radius:8px;padding:10px 12px;margin:10px 0}
 h2{font-size:14px;color:#aaa;margin:0 0 8px;font-weight:600}
 .row{display:flex;flex-wrap:wrap;gap:8px}
 .dot{width:34px;height:34px;border-radius:50%;border:2px solid #555;display:flex;align-items:center;justify-content:center;font-size:13px;color:#888}
-.in.on{background:#2e7d32;border-color:#2e7d32;color:#000}
+.in.on{background:#2ee82e;border-color:#2ee82e;color:#000}
 .out.on{background:#c62828;border-color:#c62828;color:#fff}
 .btn.on{background:#1565c0;border-color:#1565c0;color:#fff}
 table{width:100%;border-collapse:collapse}
@@ -1924,10 +1924,18 @@ input[type=checkbox]{flex:none;min-width:0;width:auto}
 input:disabled{opacity:.35}
 .grid input:not([type=checkbox]){min-width:0;width:100%;box-sizing:border-box}
 a{color:#64b5f6}
+nav{display:flex;gap:6px;padding:8px 14px 0;max-width:560px}
+nav button{flex:1;padding:9px 4px;border:0;border-radius:8px 8px 0 0;background:#1b1b1b;color:#999;font-size:15px;font-weight:600;cursor:pointer}
+nav button.on{background:#262626;color:#fff;box-shadow:inset 0 -3px 0 #1565c0}
+.pane{display:none}.pane.on{display:block}
+@media(min-width:760px){main,nav{max-width:980px}#p_est.on{columns:2;column-gap:14px}#p_est section{break-inside:avoid;margin:0 0 10px}#p_est{padding-top:10px}#p_ctl,#p_red{max-width:560px}}
+@media(max-width:420px){main{padding:4px 8px}nav{padding:6px 8px 0}section{padding:8px 10px;margin:8px 0}.b{padding:8px 12px}.dot{width:30px;height:30px}.row{gap:6px}}
 </style></head><body>
 <header><h1>StamPLC</h1><span id="st" class="st">...</span></header>
 <p id="err">Sin respuesta de la placa</p>
+<nav><button id="t_est" onclick="tab('est')">Estado</button><button id="t_ctl" onclick="tab('ctl')">Control</button><button id="t_red" onclick="tab('red')">Red Wi-Fi</button></nav>
 <main>
+<div class="pane" id="p_est">
 <section><h2>Entradas</h2><div class="row" id="in"></div></section>
 <section><h2>Rel&eacute;s</h2><div class="row" id="out"></div></section>
 <section><h2>Botones</h2><div class="row" id="btn"></div></section>
@@ -1944,6 +1952,8 @@ a{color:#64b5f6}
 <tr><td>Distancia (ToF)</td><td id="tof"></td></tr>
 <tr><td>Ambiente (ENV-III)</td><td id="env"></td></tr>
 </table></section>
+</div>
+<div class="pane" id="p_ctl">
 <section><h2>Control</h2><div class="row">
 <input id="pw" type="password" placeholder="Contrase&ntilde;a del Wi-Fi" autocomplete="current-password">
 <button class="b RUN" onclick="cmd('run')">RUN</button><button class="b STOP" onclick="cmd('stop')">STOP</button>
@@ -1952,6 +1962,8 @@ a{color:#64b5f6}
 <div class="row" style="margin-top:10px"><input id="fw" type="file" accept=".bin">
 <button class="b HORA" onclick="fwup()">Subir programa</button></div>
 <p id="msg" class="off"></p></section>
+</div>
+<div class="pane" id="p_red">
 <section id="wifisec"><h2>Red Wi-Fi</h2><table><tr><td>Origen</td><td id="netsrc"></td></tr></table>
 <div class="grid">
 <label>Red (SSID)<input id="nssid"></label>
@@ -1970,9 +1982,15 @@ a{color:#64b5f6}
 Rescate: A y C pulsados al encender, hasta que el LED se ponga rojo, vuelven a la red del proyecto.
 B pulsado al encender, hasta que el LED se ponga azul (o 5 minutos sin red), crea el Wi-Fi propio
 StamPLC-XXXX: con&eacute;ctate a &eacute;l con la contrase&ntilde;a de la placa y abre http://192.168.4.1/</p></section>
+</div>
 </main>
 <script>
-let NETF=0;
+let NETF=0,NORED=false,TAB="est";
+try{TAB=localStorage.getItem("stamplc_tab")||"est"}catch(e){}
+function tab(t){if(t==="red"&&NORED)t="est";if(!document.getElementById("p_"+t))t="est";TAB=t;
+ ["est","ctl","red"].forEach(x=>{document.getElementById("p_"+x).classList.toggle("on",x===t);document.getElementById("t_"+x).classList.toggle("on",x===t)});
+ try{localStorage.setItem("stamplc_tab",t)}catch(e){}}
+function nored(){if(NORED)return;NORED=true;document.getElementById("t_red").style.display="none";if(TAB==="red")tab("est")}
 function dh(){const off=document.getElementById("ndhcp").checked;["nip","ngw","nmk","ndn"].forEach(x=>document.getElementById(x).disabled=off)}
 const D=["","lun","mar","mi&eacute;","jue","vie","s&aacute;b","dom"];
 function dots(id,cls,n,bits,lab){let h="";for(let i=0;i<n;i++)h+='<div class="dot '+cls+((bits>>i)&1?" on":"")+'">'+(lab?lab[i]:i+1)+'</div>';document.getElementById(id).innerHTML=h}
@@ -1989,7 +2007,7 @@ async function tick(){
   dots("in","in",8,j.in);dots("out","out",4,j.out);dots("btn","btn",3,j.btn,["A","B","C"]);
   set("temp",dec(j.temp,"&deg;C"));set("vin",(j.vin/1000).toFixed(2).replace(".",",")+" V");set("cur",j.cur+" mA");
   set("hora",j.rtc?String(Math.floor(j.hhmm/100)).padStart(2,"0")+":"+String(j.hhmm%100).padStart(2,"0")+" "+(D[j.wday]||""):off("sin hora"));
-  if(j.eth){document.getElementById("wifisec").style.display="none";if(j.eth===1)document.getElementById("pw").placeholder="Contrase\u00f1a de subida"}
+  if(j.eth){nored();if(j.eth===1)document.getElementById("pw").placeholder="Contrase\u00f1a de subida"}
   set("net",j.eth?j.ip+" (Ethernet)":(j.sta===0&&j.ap?"Wi-Fi propio "+j.ap+" \u00b7 ":"")+j.ip+(j.sta===0?"":" ("+j.rssi+" dBm)")+(j.sta&&j.ap?" \u00b7 y Wi-Fi propio "+j.ap:""));set("up",up(j.up));
   if(j.ssid!==undefined){set("netsrc",["Proyecto","Guardada desde la web","En prueba (sin confirmar)"][j.red]||"");
    if(!NETF){NETF=1;const g=x=>document.getElementById(x);g("nssid").value=j.ssid;g("ndhcp").checked=!!j.dhcp;g("nip").value=j.ip;g("ngw").value=j.gw;g("nmk").value=j.mk;g("ndn").value=j.dn;dh()}}
@@ -2109,7 +2127,7 @@ async function scan(){
   m.textContent=l.length?l.length+" redes: toca una para elegirla":"No se ha encontrado ninguna red"}
  catch(e){m.textContent="Sin respuesta de la placa"}
 }
-tick();setInterval(tick,1000);
+tab(TAB);(async function loop(){await tick();setTimeout(loop,500)})();
 </script></body></html>
 )HTML";
 #endif

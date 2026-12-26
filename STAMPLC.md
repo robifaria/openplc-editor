@@ -337,7 +337,7 @@ start-up whether a W5500 is on the bus and has a cable:
 
 The choice is made only at start-up: plugging or unplugging the cable later changes
 nothing until the next restart. The display shows `Eth` or `Wi-Fi` accordingly. Over
-Ethernet everything works as over Wi-Fi (full status page without the Wi-Fi network box,
+Ethernet everything works as over Wi-Fi (full status page without the *Red Wi-Fi* tab,
 upload, NTP), with the project's Wi-Fi password; the board's own Wi-Fi access point is not
 started. Over Ethernet input register 5 (Wi-Fi signal) reads 0. Modbus addresses are the
 same. With a cable, the link comes up about 2 s after start-up.
@@ -501,12 +501,19 @@ Open `http://` followed by the board's IP (for example `http://192.168.1.50/`) i
 browser on a phone or computer in the same network. The page shows the PLC state (RUN,
 STOP or OTA), the inputs, relays and buttons, the board temperature, supply voltage and
 IO socket current, the RTC time, the IP and Wi-Fi signal, the time since start-up, and the
-DS18B20, Unit ToF and Unit ENV-III readings. It refreshes every second.
+DS18B20, Unit ToF and Unit ENV-III readings. It refreshes twice a second (the next
+request goes out only when the previous answer has arrived).
+
+The page has three tabs: *Estado* (all of the above), *Control* (password, RUN/STOP, clock
+and program upload) and *Red Wi-Fi* (only on a Wi-Fi project connected over Wi-Fi). The
+RUN/STOP state stays visible at the top. On a phone everything is in one column; on a wide
+screen the *Estado* tab uses two. Each browser remembers the last tab it showed. The board
+sends the same page to every browser: the tabs and the layout are handled by the browser.
 
 Anyone who reaches port 80 can **see** the page, as anyone who reaches port 502 can read
 Modbus, which is one more reason to keep the StamPLC on an isolated network.
 
-**RUN / STOP.** The *Control* box at the bottom puts the PLC in RUN or STOP, like the
+**RUN / STOP.** The *Control* tab puts the PLC in RUN or STOP, like the
 editor's Start/Stop PLC (STOP switches off every output and asks for confirmation). It
 needs the project's Wi-Fi password, the same as the OTA upload, and only exists when OTA
 is in the firmware (a Wi-Fi password of 8 characters or more). The password **never
@@ -534,7 +541,7 @@ checks the SHA-256 before accepting it. The page shows the progress and the disp
 `OTA nn%`; when it is done the board restarts with the new program, in RUN. If anything
 fails (wrong password, PLC in RUN, upload cut, damaged data), the old program stays.
 
-**Wi-Fi network.** The *Red Wi-Fi* box changes the network without recompiling: network
+**Wi-Fi network.** The *Red Wi-Fi* tab changes the network without recompiling: network
 name, Wi-Fi password (empty keeps the current one) and automatic IP (DHCP) or a fixed IP
 with gateway, mask and DNS. With the PLC in STOP, *Guardar red* stores it on the board
 (it survives program uploads; the new Wi-Fi password travels encrypted) and restarts.
@@ -587,7 +594,7 @@ The data comes from `http://IP/estado.json`, which other programs can read too:
 The server runs in its own task on core 0, so the PLC scan is not slowed down.
 
 **Over Ethernet** (an Ethernet-only project, or a Wi-Fi project that started on Ethernet)
-the same full page is served, by the same task, without the Wi-Fi network box. The
+the same full page is served, by the same task, without the *Red Wi-Fi* tab. The
 password is the upload password on an Ethernet project and the Wi-Fi password on a Wi-Fi
 project.
 

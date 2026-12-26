@@ -202,7 +202,18 @@ powers the probe; `4` = G4 driven high to power it),
 
 ## Last state
 
-Last module: W5500 through the ESP32 core's ETH driver, stage 2 (automatic mode).
+Last module: status page with tabs (*Estado*, *Control*, *Red Wi-Fi*) and responsive layout.
+Only the HTML, CSS and JavaScript of `WEB_PAGE_A`/`WEB_PAGE_B` change: `<nav>` with three
+buttons, each group of sections in a `.pane` (`p_est`, `p_ctl`, `p_red`); `tab()` shows one
+and keeps it in `localStorage` (`stamplc_tab`, in try/catch); `nored()` hides the Wi-Fi tab
+when `/estado.json` carries `eth`. CSS: from 760 px wide the *Estado* pane uses two columns
+(`columns:2`); up to 420 px smaller dots so the 8 inputs fit in one row. Nothing changes on
+the board side (same requests, same JSON). Tested on the board (Wi-Fi project): phone and
+PC, the three tabs, STOP and RUN from *Control*. Then: active inputs in bright green
+(`#2ee82e`) and `/estado.json` every 500 ms instead of 1 s, chained with `setTimeout`
+after each answer so requests never pile up; tested on the board.
+
+Before that: W5500 through the ESP32 core's ETH driver, stage 2 (automatic mode).
 With `MBTCP_WIFI` + `MBTCP_WIFI_ETH_AUTO` + `MBETH_ESP_SPI`, `modbus_tcp.h` defines
 `MBTCP_AUTO_ETH_IDF` instead of `MBTCP_AUTO_ETH` (WIZnet): `mbtcp_try_eth_idf()` starts ETH
 as the Ethernet route does, waits for the link (`MBTCP_AUTO_ETH_LINK_MS`, 5000) and an
