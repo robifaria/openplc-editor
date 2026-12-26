@@ -75,9 +75,17 @@ back — no knowledge of the function-code set.
 // option MBTCP_WIFI_ETH_AUTO, project interface Wi-Fi. Both stacks are built and
 // mbconfig_ethernet_iface() picks one. Generic (WIZnet) boards only.
 #if defined(MBTCP_WIFI) && defined(MBTCP_WIFI_ETH_AUTO) && !defined(BOARD_ESP32) && \
-    !defined(BOARD_ESP8266)
+    !defined(BOARD_ESP8266) && !defined(MBETH_ESP_SPI)
     #define MBTCP_AUTO_ETH
     #include <Ethernet.h>
+    extern bool mbtcp_on_ethernet;   // true when the link came up over Ethernet
+#endif
+// The same with the module on the ESP32 core's ETH driver (MBETH_ESP_SPI): Ethernet and
+// Wi-Fi are both lwIP netifs, so the one WiFiServer listens on whichever came up.
+#if defined(MBTCP_WIFI) && defined(MBTCP_WIFI_ETH_AUTO) && defined(MBETH_ESP_SPI)
+    #define MBTCP_AUTO_ETH_IDF
+    #include <SPI.h>
+    #include <ETH.h>
     extern bool mbtcp_on_ethernet;   // true when the link came up over Ethernet
 #endif
 

@@ -37,6 +37,10 @@ modbus_tcp.cpp - Modbus TCP transport (Ethernet / WiFi / ESP ETH)
 #endif
 #endif
 
+#if defined(MBTCP_AUTO_ETH_IDF)
+    bool mbtcp_on_ethernet = false;
+#endif
+
 #if defined(MBTCP_AUTO_ETH)
     bool mbtcp_on_ethernet = false;
     #if defined(MB_TCP_ACTIVE)
@@ -105,6 +109,51 @@ static bool mbtcp_try_ethernet(uint8_t *mac, uint8_t *ip, uint8_t *dns, uint8_t 
     else
         Ethernet.begin(mac, IPAddress(ip), IPAddress(dns), IPAddress(gateway), IPAddress(subnet));
 
+    mbtcp_on_ethernet = true;
+    return true;
+}
+#endif
+
+#if defined(OPLC_NET_ENABLED) && defined(MBTCP_AUTO_ETH_IDF)
+#ifndef MBTCP_AUTO_ETH_LINK_MS
+    #define MBTCP_AUTO_ETH_LINK_MS 5000   // wait this long for a cable (the chip was just reset)
+#endif
+#ifndef MBTCP_AUTO_ETH_DHCP_MS
+    #define MBTCP_AUTO_ETH_DHCP_MS 10000  // and this long for an address
+#endif
+// The SPI module on the core's ETH driver, as the Ethernet route starts it. True when it
+// has a cable and an address; otherwise the driver is stopped and Wi-Fi is used.
+static bool mbtcp_try_eth_idf(uint8_t *ip, uint8_t *dns, uint8_t *gateway, uint8_t *subnet)
+{
+    SPI.begin(MBETH_ESP_SPI_SCK, MBETH_ESP_SPI_MISO, MBETH_ESP_SPI_MOSI, -1);
+    if (!ETH.begin(ETH_PHY_W5500, 1, MBETH_ESP_SPI_CS, MBETH_ESP_SPI_IRQ, MBETH_ESP_SPI_RST, SPI))
+        return false;   // no module
+    if (ip != NULL)
+    {
+        const IPAddress gw = gateway != NULL ? IPAddress(gateway) : IPAddress((uint32_t)0);
+        const IPAddress sn = subnet != NULL ? IPAddress(subnet) : IPAddress(255, 255, 255, 0);
+        const IPAddress dn = dns != NULL ? IPAddress(dns) : gw;
+        ETH.config(IPAddress(ip), gw, sn, dn);
+    }
+    const uint32_t t0 = millis();
+    while (!ETH.linkUp() && millis() - t0 < MBTCP_AUTO_ETH_LINK_MS) delay(50);
+    const uint32_t t_link = millis() - t0;
+    bool ok = ETH.linkUp();
+    if (ok)
+    {
+        const uint32_t t1 = millis();
+        while (ETH.localIP() == IPAddress((uint32_t)0) && millis() - t1 < MBTCP_AUTO_ETH_DHCP_MS)
+            delay(50);
+        ok = ETH.localIP() != IPAddress((uint32_t)0);
+    }
+    if (!ok)
+    {
+        Serial.println("[NET] Ethernet: no cable or no address, using Wi-Fi");
+        ETH.end();
+        return false;
+    }
+    Serial.printf("[NET] Ethernet: link after %lu ms, %s\n", (unsigned long)t_link,
+                  ETH.localIP().toString().c_str());
     mbtcp_on_ethernet = true;
     return true;
 }
@@ -187,6 +236,9 @@ void mbconfig_ethernet_iface(uint8_t *mac, uint8_t *ip, uint8_t *dns, uint8_t *g
     #ifdef MBTCP_WIFI
         #if defined(MBTCP_AUTO_ETH)
             if (mbtcp_try_ethernet(mac, ip, dns, gateway, subnet)) return;
+        #endif
+        #if defined(MBTCP_AUTO_ETH_IDF)
+            if (mbtcp_try_eth_idf(ip, dns, gateway, subnet)) return;
         #endif
         if (!mbtcp_wifi_begin_override())
         {

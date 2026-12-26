@@ -62,11 +62,10 @@ Firmware size with everything: about 1.11 MB of 3.3 MB (`default_8MB`, two OTA s
   PORT.A sensors (`stamplc_porta`) on core 0, priority 1. Values cross between tasks as `volatile` globals.
 - **Buses:** internal I2C `Wire` (SDA G13, SCL G15; AW9523B 0x59, PI4IOE5V6408 0x43, LM75B
   0x48, INA226 0x40, RX8130CE 0x32), PORT.A I2C `Wire1` (SDA G2, SCL G1), SPI shared by the
-  display and the W5500 (SCK G7, MOSI G8, MISO G9; display CS G12, W5500 CS G11; with
-  the WIZnet library in use (automatic mode on Ethernet) the frame is pushed from the PLC
-  task every 500 ms; otherwise the display task pushes it itself and redraws within 50 ms
-  of an IN/OUT change, see `displayDirect()`; with the ESP32 ETH driver the W5500 and the
-  display share the Arduino SPI bus lock),
+  display and the W5500 (SCK G7, MOSI G8, MISO G9; display CS G12, W5500 CS G11; the
+  display task pushes the frame itself and redraws within 50 ms of an IN/OUT change, see
+  `displayDirect()`; the W5500, on the ESP32 ETH driver, and the display share the
+  Arduino SPI bus lock),
   1-Wire on G5 (optionally powered from G4), read by the `stamplc_ds` task on core 0,
   RS485 on
   `Serial1` (RX G39, TX G0, DE G46). Shared reset G3 (expanders + display), pulsed by the HAL.
@@ -194,16 +193,34 @@ powers the probe; `4` = G4 driven high to power it),
 
 ## Pending
 
-- W5500 through the ESP32 ETH driver, stage 2: the automatic mode (Wi-Fi project, cable at
-  start-up) with the same driver and one Modbus server; stage 3: remove what only the
-  WIZnet library needed (minimal page, `otaEthPoll`, NTP over the W5500, frame pushed
-  from the PLC task) and keep the scan-time measure as an option. Ethernet-only: cable
-  plugged in after start-up, not tested.
+- W5500 through the ESP32 ETH driver, stage 3: remove from the HAL what only the WIZnet
+  library needed (`STAMPLC_W5500`: minimal page, `otaEthPoll`, NTP over the W5500, frame
+  pushed from the PLC task; the StamPLC no longer compiles it) and keep the scan-time
+  measure as an option. Not tested: Ethernet-only with the cable plugged in after
+  start-up; automatic mode with no W5500 on the bus.
 - Modbus master over RS485, CAN, microSD.
 
 ## Last state
 
-Last module: W5500 through the ESP32 core's ETH driver, stage 1 (Ethernet-only projects).
+Last module: W5500 through the ESP32 core's ETH driver, stage 2 (automatic mode).
+With `MBTCP_WIFI` + `MBTCP_WIFI_ETH_AUTO` + `MBETH_ESP_SPI`, `modbus_tcp.h` defines
+`MBTCP_AUTO_ETH_IDF` instead of `MBTCP_AUTO_ETH` (WIZnet): `mbtcp_try_eth_idf()` starts ETH
+as the Ethernet route does, waits for the link (`MBTCP_AUTO_ETH_LINK_MS`, 5000) and an
+address (`MBTCP_AUTO_ETH_DHCP_MS`, 10000); on success `mbtcp_on_ethernet`, otherwise
+`ETH.end()` and Wi-Fi as before. One `WiFiServer` (lwIP) serves Modbus on either netif, so
+`handle_tcp()` is unchanged; `link_up()` follows `mbtcp_on_ethernet`. HAL: `STAMPLC_ETH_IDF`
+now also in the automatic mode, so `STAMPLC_W5500` is no longer compiled for the StamPLC;
+`netUp()`, the NTP gateway, the display and `/estado.json` choose ETH or Wi-Fi with
+`netIsEthernet()`; `"eth":2` = Wi-Fi project on Ethernet (the page hides the Wi-Fi box but
+keeps the Wi-Fi password placeholder); `apWatch()` is skipped on Ethernet (it would start
+the access point after 5 min with Wi-Fi "disconnected").
+Tested on the board (Wi-Fi project, fixed IP .250, cable on port 3): `[NET] Ethernet: link
+after 2000 ms`, display `Eth`, full page without the Wi-Fi box, STOP and upload from the
+page, *Poner en hora*, `upload_ota.py` (STOP over Modbus TCP) and restart on Ethernet;
+without the cable: display `Wi-Fi`, full page with the Wi-Fi box and signal, `upload_ota.py`
+over Wi-Fi and restart on Wi-Fi.
+
+Before that: W5500 through the ESP32 core's ETH driver, stage 1 (Ethernet-only projects).
 `MBETH_ESP_SPI` (+ `_CS/_SCK/_MISO/_MOSI/_IRQ/_RST`) in the board's `define` list selects, with
 `MBTCP_ETHERNET`, a new runtime route: `ETH.begin(ETH_PHY_W5500, 1, CS, -1, -1, SPI)` and
 `ETH.config()` in `mbconfig_ethernet_iface`, `WiFiServer` (lwIP) for Modbus as on the ESP32

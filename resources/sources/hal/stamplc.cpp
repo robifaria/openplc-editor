@@ -27,10 +27,12 @@
 #if defined(STAMPLC_TOF) || defined(STAMPLC_ENV3)
 #define STAMPLC_PORTA  // hay algun sensor que buscar en PORT.A
 #endif
-// W5500 en el StamPLC-Bus. Proyecto en Ethernet con MBETH_ESP_SPI (hals.json): lo lleva el
-// controlador del ESP32 (ETH, lwIP en el nucleo 0), que arranca el runtime; la web, la
-// subida y la hora van como por Wi-Fi.
-#if defined(MBTCP_ETHERNET) && defined(MBETH_ESP_SPI)
+// W5500 en el StamPLC-Bus. Con MBETH_ESP_SPI (hals.json) lo lleva el controlador del ESP32
+// (ETH, lwIP en el nucleo 0), que arranca el runtime: proyecto en Ethernet, o en Wi-Fi con
+// Ethernet automatico (MBTCP_WIFI_ETH_AUTO: si al arrancar hay cable, se usa Ethernet). La
+// web, la subida y la hora van igual por las dos redes.
+#if defined(MBETH_ESP_SPI) && \
+    (defined(MBTCP_ETHERNET) || (defined(MBTCP_WIFI) && defined(MBTCP_WIFI_ETH_AUTO)))
 #define STAMPLC_ETH_IDF
 #include <SPI.h>
 #include <ETH.h>
@@ -64,10 +66,9 @@ inline bool netIsEthernet() {
 // La red en uso tiene IP (para empezar a escuchar o a pedir la hora)
 inline bool netUp() {
 #if defined(STAMPLC_ETH_IDF)
-  return ETH.linkUp() && ETH.localIP() != IPAddress(0, 0, 0, 0);
-#else
-  return WiFi.status() == WL_CONNECTED;
+  if (netIsEthernet()) return ETH.linkUp() && ETH.localIP() != IPAddress(0, 0, 0, 0);
 #endif
+  return WiFi.status() == WL_CONNECTED;
 }
 
 extern "C" {
@@ -673,7 +674,7 @@ void ntpUpdate(uint32_t now) {
   if (!g_ntp_started && netUp()) {
     sntp_set_time_sync_notification_cb(ntpOnSync);
 #if defined(STAMPLC_ETH_IDF)
-    const IPAddress gw = ETH.gatewayIP();
+    const IPAddress gw = netIsEthernet() ? ETH.gatewayIP() : WiFi.gatewayIP();
 #else
     const IPAddress gw = WiFi.gatewayIP();
 #endif
@@ -1197,9 +1198,9 @@ void drawStatus(LovyanGFX &g) {
   const bool eth_cable  = g_eth_link;
   const uint32_t eth_ip = g_eth_ip;
 #elif defined(STAMPLC_ETH_IDF)
-  const bool eth        = true;
-  const bool eth_cable  = ETH.linkUp();
-  const uint32_t eth_ip = static_cast<uint32_t>(ETH.localIP());
+  const bool eth        = netIsEthernet();
+  const bool eth_cable  = eth && ETH.linkUp();
+  const uint32_t eth_ip = eth ? static_cast<uint32_t>(ETH.localIP()) : 0;
 #else
   const bool eth        = false;
   const bool eth_cable  = false;
@@ -1988,7 +1989,7 @@ async function tick(){
   dots("in","in",8,j.in);dots("out","out",4,j.out);dots("btn","btn",3,j.btn,["A","B","C"]);
   set("temp",dec(j.temp,"&deg;C"));set("vin",(j.vin/1000).toFixed(2).replace(".",",")+" V");set("cur",j.cur+" mA");
   set("hora",j.rtc?String(Math.floor(j.hhmm/100)).padStart(2,"0")+":"+String(j.hhmm%100).padStart(2,"0")+" "+(D[j.wday]||""):off("sin hora"));
-  if(j.eth){document.getElementById("wifisec").style.display="none";document.getElementById("pw").placeholder="Contrase\u00f1a de subida"}
+  if(j.eth){document.getElementById("wifisec").style.display="none";if(j.eth===1)document.getElementById("pw").placeholder="Contrase\u00f1a de subida"}
   set("net",j.eth?j.ip+" (Ethernet)":(j.sta===0&&j.ap?"Wi-Fi propio "+j.ap+" \u00b7 ":"")+j.ip+(j.sta===0?"":" ("+j.rssi+" dBm)")+(j.sta&&j.ap?" \u00b7 y Wi-Fi propio "+j.ap:""));set("up",up(j.up));
   if(j.ssid!==undefined){set("netsrc",["Proyecto","Guardada desde la web","En prueba (sin confirmar)"][j.red]||"");
    if(!NETF){NETF=1;const g=x=>document.getElementById(x);g("nssid").value=j.ssid;g("ndhcp").checked=!!j.dhcp;g("nip").value=j.ip;g("ngw").value=j.gw;g("nmk").value=j.mk;g("ndn").value=j.dn;dh()}}
@@ -2196,8 +2197,13 @@ void webSendStatus(WiFiClient &c) {
 #endif
   const bool run = runtime_get_plc_state() == PLC_STATE_RUNNING;
 #if defined(STAMPLC_ETH_IDF)
-  const String ip = ETH.localIP().toString();
+  const bool eth = netIsEthernet();
+  const String eth_ip = eth ? ETH.localIP().toString() : String();
 #else
+  const bool eth = false;
+  const String eth_ip;
+#endif
+#if defined(MBTCP_WIFI)
   const bool sta = WiFi.status() == WL_CONNECTED;
   bool ap = false;
   const char *ap_name = "";
@@ -2205,7 +2211,10 @@ void webSendStatus(WiFiClient &c) {
   ap = g_ap_active;
   if (ap) ap_name = g_ap_name;
 #endif
-  const String ip = (!sta && ap) ? WiFi.softAPIP().toString() : WiFi.localIP().toString();
+  const String ip =
+      eth ? eth_ip : ((!sta && ap) ? WiFi.softAPIP().toString() : WiFi.localIP().toString());
+#else
+  const String ip = eth_ip;
 #endif
 #if defined(STAMPLC_TOF)
   const int tof_on = g_tof_present ? 1 : 0, tof_ok = g_tof_ok ? 1 : 0, tof_mm = g_tof_mm;
@@ -2218,7 +2227,7 @@ void webSendStatus(WiFiClient &c) {
 #else
   const int env_on = 0, env_ok = 0, env_t = 0, env_h = 0, env_p = 0;
 #endif
-#if !defined(STAMPLC_ETH_IDF)
+#if defined(MBTCP_WIFI)
   static const uint8_t k_proj_ip[] = {MBTCP_IP};
   bool dhcp = sizeof(k_proj_ip) < 4;  // el proyecto sin IP fija usa DHCP
   int red = 0;
@@ -2244,18 +2253,25 @@ void webSendStatus(WiFiClient &c) {
       static_cast<int>(g_cur_ma), static_cast<unsigned long>(millis() / 1000UL),
       g_ds_enabled ? 1 : 0, g_ds_ok ? 1 : 0, static_cast<int>(g_ds_temp_dc),
       tof_on, tof_ok, tof_mm, env_on, env_ok, env_t, env_h, env_p);
-#if defined(STAMPLC_ETH_IDF)
-  if (n > 1 && n < static_cast<int>(sizeof(b))) {  // con Ethernet, solo la marca
-    n += snprintf(b + n - 1, sizeof(b) - n + 1, ",\"eth\":1}") - 1;
-  }
-#else
   if (n > 1 && n < static_cast<int>(sizeof(b))) {  // se anade la red antes de la llave final
-    n += snprintf(b + n - 1, sizeof(b) - n + 1,
-                  ",\"red\":%d,\"ssid\":\"%s\",\"dhcp\":%d,\"gw\":\"%s\",\"mk\":\"%s\",\"dn\":\"%s\","
-                  "\"sta\":%d,\"ap\":\"%s\"}",
-                  red, ssid, dhcp ? 1 : 0, gw.c_str(), mk.c_str(), dn.c_str(), sta ? 1 : 0, ap_name) - 1;
-  }
+    if (eth) {
+      // Con Ethernet, solo la marca: 1 = proyecto Ethernet (contrasena de subida),
+      // 2 = proyecto Wi-Fi que arranco por cable (contrasena del Wi-Fi)
+#if defined(MBTCP_WIFI)
+      n += snprintf(b + n - 1, sizeof(b) - n + 1, ",\"eth\":2}") - 1;
+#else
+      n += snprintf(b + n - 1, sizeof(b) - n + 1, ",\"eth\":1}") - 1;
 #endif
+    }
+#if defined(MBTCP_WIFI)
+    else {
+      n += snprintf(b + n - 1, sizeof(b) - n + 1,
+                    ",\"red\":%d,\"ssid\":\"%s\",\"dhcp\":%d,\"gw\":\"%s\",\"mk\":\"%s\",\"dn\":\"%s\","
+                    "\"sta\":%d,\"ap\":\"%s\"}",
+                    red, ssid, dhcp ? 1 : 0, gw.c_str(), mk.c_str(), dn.c_str(), sta ? 1 : 0, ap_name) - 1;
+    }
+#endif
+  }
   webSend(c, "200 OK", "application/json", b, n > 0 ? static_cast<size_t>(n) : 0);
 }
 
@@ -2962,7 +2978,7 @@ void webTask(void *) {
   bool listening = false;
   for (;;) {
 #if defined(STAMPLC_WEB_WIFI) && defined(STAMPLC_OTA)
-    apWatch();
+    if (!netIsEthernet()) apWatch();  // con cable, sin Wi-Fi propio
 #endif
     bool can = netUp();
 #if defined(STAMPLC_WEB_WIFI) && defined(STAMPLC_OTA)

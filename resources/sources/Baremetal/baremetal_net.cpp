@@ -17,6 +17,10 @@ unrecognised target is a hard #error rather than a fallback.
 #if BM_NET_MASTER_SLOTS > 0 && (defined(BOARD_ESP32) || defined(MBETH_ESP_SPI)) && defined(MBTCP_ETHERNET)
     #include <ETH.h>
 #endif
+#if BM_NET_MASTER_SLOTS > 0 && defined(MBETH_ESP_SPI) && defined(MBTCP_WIFI) && defined(MBTCP_WIFI_ETH_AUTO)
+    #include <ETH.h>
+    extern bool mbtcp_on_ethernet;   // modbus_tcp.cpp: the automatic mode chose Ethernet
+#endif
 
 namespace bm_net {
 
@@ -430,6 +434,10 @@ bool link_up()
     return true;
 #elif (defined(BOARD_ESP32) || defined(MBETH_ESP_SPI)) && defined(MBTCP_ETHERNET)
     return ETH.linkUp() && ETH.localIP() != IPAddress((uint32_t)0);
+#elif defined(MBETH_ESP_SPI) && defined(MBTCP_WIFI) && defined(MBTCP_WIFI_ETH_AUTO)
+    if (mbtcp_on_ethernet)
+        return ETH.linkUp() && ETH.localIP() != IPAddress((uint32_t)0);
+    return WiFi.status() == WL_CONNECTED;
 #elif defined(BOARD_ESP32)
     return WiFi.status() == WL_CONNECTED && WiFi.STA.connected() && WiFi.STA.linkUp() &&
            WiFi.localIP() != IPAddress((uint32_t)0);
