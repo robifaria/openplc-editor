@@ -674,19 +674,57 @@ void ntpUpdate(uint32_t now) {
 
 // --- Sonda DS18B20 (1-Wire) en el PORT.C: temperatura (0,1 C) y sonda OK ---
 // Solo si el pin mapping tiene la fila 26 o la 36; si no, G5 no se toca. G4 solo se activa
-// si STAMPLC_1WIRE_PWR_PIN lo pide. Sin bloquear: se pide la conversion
-// y se lee en la siguiente vuelta (12 bits = 750 ms).
+// si STAMPLC_1WIRE_PWR_PIN lo pide. La busca y la lee una tarea propia en el nucleo 0: el
+// 1-Wire es lento (buscarla con la libreria lleva 150 ms de esperas si no esta; cada lectura,
+// unos 10 ms) y no debe alargar el ciclo del PLC, que solo copia el ultimo valor. Se pide la
+// conversion y se lee en la vuelta siguiente (12 bits = 750 ms).
 constexpr uint32_t DS_PERIOD_MS = 1000;
 constexpr uint32_t DS_RETRY_MS  = 5000;  // sin sonda: volver a buscarla
 OneWire g_ow;
 DallasTemperature g_ds(&g_ow);
 // Si es false, el compilador descarta el codigo de la sonda
 constexpr bool g_ds_enabled = ROW_DS_OK >= 0 || ROW_DS_TEMP >= 0;
-bool g_ds_present = false;
-bool g_ds_tried = false;
-bool g_ds_ok = false;          // %IX1.6
-int16_t g_ds_temp_dc = 0;      // %IW6: ultima lectura buena
-uint32_t g_ds_last_ms = 0;
+volatile bool g_ds_present = false;
+volatile bool g_ds_ok = false;          // %IX1.6
+volatile int16_t g_ds_temp_dc = 0;      // %IW6: ultima lectura buena
+DeviceAddress g_ds_addr;                // la de la sonda encontrada (solo la usa dsTask)
+
+// Busca la sonda: primero un reset del bus (1 ms) dice si hay algo; solo entonces la libreria
+static bool dsFind() {
+  if (!g_ow.reset()) return false;
+  g_ds.begin();
+  if (!g_ds.getAddress(g_ds_addr, 0)) return false;
+  g_ds.setResolution(g_ds_addr, 12);
+  g_ds.setWaitForConversion(false);
+  g_ds.requestTemperaturesByAddress(g_ds_addr);
+  return true;
+}
+
+void dsTask(void *) {
+  for (;;) {
+    if (!g_ds_present) {
+      g_ds_ok = false;
+      if (!dsFind()) {
+        vTaskDelay(pdMS_TO_TICKS(DS_RETRY_MS));
+        continue;
+      }
+      g_ds_present = true;
+      vTaskDelay(pdMS_TO_TICKS(DS_PERIOD_MS));  // primera conversion
+      continue;
+    }
+    const float t = g_ds.getTempC(g_ds_addr);  // directa a su direccion, sin buscar
+    if (t == DEVICE_DISCONNECTED_C) {
+      g_ds_ok = false;
+      g_ds_present = false;  // buscarla de nuevo dentro de 5 s
+      vTaskDelay(pdMS_TO_TICKS(DS_RETRY_MS));
+      continue;
+    }
+    g_ds_temp_dc = static_cast<int16_t>(lroundf(t * 10.0f));
+    g_ds_ok = true;
+    g_ds.requestTemperaturesByAddress(g_ds_addr);
+    vTaskDelay(pdMS_TO_TICKS(DS_PERIOD_MS));
+  }
+}
 
 void ds18b20Init() {
   if (!g_ds_enabled) return;
@@ -696,34 +734,7 @@ void ds18b20Init() {
   delay(5);
 #endif
   g_ow.begin(STAMPLC_1WIRE_PIN);
-}
-
-void ds18b20Update(uint32_t now) {
-  if (!g_ds_enabled) return;
-  if (!g_ds_present) {
-    if (g_ds_tried && now - g_ds_last_ms < DS_RETRY_MS) return;
-    g_ds_tried = true;
-    g_ds_last_ms = now;
-    g_ds_ok = false;
-    g_ds.begin();
-    if (g_ds.getDeviceCount() == 0) return;
-    g_ds.setResolution(12);
-    g_ds.setWaitForConversion(false);
-    g_ds.requestTemperatures();
-    g_ds_present = true;
-    return;
-  }
-  if (now - g_ds_last_ms < DS_PERIOD_MS) return;
-  g_ds_last_ms = now;
-  const float t = g_ds.getTempCByIndex(0);
-  if (t == DEVICE_DISCONNECTED_C) {
-    g_ds_ok = false;
-    g_ds_present = false;  // buscarla de nuevo dentro de 5 s
-    return;
-  }
-  g_ds_temp_dc = static_cast<int16_t>(lroundf(t * 10.0f));
-  g_ds_ok = true;
-  g_ds.requestTemperatures();
+  xTaskCreatePinnedToCore(dsTask, "stamplc_ds", 4096, nullptr, 1, nullptr, 0);
 }
 
 // --- Selector de pantalla: %QW2 (registro de retencion 2) elige la linea de abajo ---
@@ -1062,7 +1073,6 @@ void readSensors() {
   }
 #endif
   ntpUpdate(now);
-  ds18b20Update(now);
   readRtc();
 }
 

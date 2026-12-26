@@ -92,7 +92,9 @@ below −85 the link becomes unreliable.
 | Probe OK | `%IX1.6` | | 1 = the probe answers |
 | Temperature | `%IW6` | 0.1 °C (`INT`) | 184 = 18.4 °C. Keeps the last good reading while the probe does not answer |
 
-See [DS18B20 temperature probe](#ds18b20-temperature-probe).
+The probe is searched for and read by a task of its own on core 0, so it never lengthens
+the PLC scan, with the probe connected or not. See
+[DS18B20 temperature probe](#ds18b20-temperature-probe).
 
 **Unit ToF on PORT.A (optional, detected automatically): about 30 measurements per second**
 

@@ -65,7 +65,8 @@ Firmware size with everything: about 1.11 MB of 3.3 MB (`default_8MB`, two OTA s
   display and the W5500 (SCK G7, MOSI G8, MISO G9; display CS G12, W5500 CS G11; with
   Ethernet in use the frame is pushed from the PLC task every 500 ms; on Wi-Fi the display
   task pushes it itself and redraws within 50 ms of an IN/OUT change, see `displayDirect()`),
-  1-Wire on G5 powered from G4, RS485 on
+  1-Wire on G5 (optionally powered from G4), read by the `stamplc_ds` task on core 0,
+  RS485 on
   `Serial1` (RX G39, TX G0, DE G46). Shared reset G3 (expanders + display), pulsed by the HAL.
 - **Buffers:** in `hardwareInit` the `int_input[]` / `bool_input[][]` pointers exist only for
   located variables the program declares; `mapEmptyBuffers` fills the rest (pin-mapping rows,
@@ -198,7 +199,17 @@ powers the probe; `4` = G4 driven high to power it),
 
 ## Last state
 
-Last module: minimal page over Ethernet (password, RUN, STOP, *Subir programa*). The key
+Last module: the DS18B20 in its own task (`dsTask`, core 0). Measured from the PLC task
+(time between `updateOutputBuffers` calls, 20 ms scan): before, without the probe, one
+scan of ~176 ms every 5 s (`DallasTemperature::begin()` retries 3 times with 50 ms
+delays when it finds nothing) and, with the probe, one of ~54 ms every second
+(`getTempCByIndex` searches the bus again on every read). Now the task checks the bus
+with `OneWire::reset()` (1 ms) before calling the library, keeps the address and reads
+it with `getTempC(addr)`; the PLC only copies `g_ds_ok` / `g_ds_temp_dc`. Tested on the
+board: longest scan 24 ms with and without the probe, readings shown, probe found again
+within 5 s after reconnecting it.
+
+Before that: minimal page over Ethernet (password, RUN, STOP, *Subir programa*). The key
 is now derived at start-up (`otaKeyTask`). Tested on the board, W5500 on router port 3:
 Wi-Fi project started on Ethernet (STOP in RUN, upload from the page, wrong password
 rejected, RUN); the Wi-Fi page over Wi-Fi unchanged (full page, refresh, STOP, RUN);
