@@ -286,6 +286,7 @@ class HardwareModule {
           ...(boardData.networkInterfaces ? { networkInterfaces: boardData.networkInterfaces } : {}),
           ...(boardData.serialPorts ? { serialPorts: boardData.serialPorts } : {}),
           ...(boardData.rs485FixedPins ? { rs485FixedPins: boardData.rs485FixedPins } : {}),
+          ...(boardData.capabilities ? { capabilities: boardData.capabilities } : {}),
         })
       })
     }

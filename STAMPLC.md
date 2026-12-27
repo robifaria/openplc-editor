@@ -35,6 +35,8 @@ This fork of [OpenPLC Editor](https://github.com/Autonomy-Logic/openplc-editor) 
 | Unit ToF distance sensor (VL53L0X) on PORT.A, detected automatically, hot-pluggable | ✅ tested |
 | Display bottom line selectable from the program or Modbus (`%QW2`) | ✅ tested |
 | Unit ENV-III (temperature, humidity, pressure) on PORT.A, detected automatically, hot-pluggable, together with the Unit ToF | ✅ tested |
+| Modbus TCP master (Remote Devices): reads and writes a slave, over Wi-Fi or Ethernet | ✅ tested |
+| Modbus RTU master over RS485 (Remote Devices) | to test |
 | CAN, microSD | ❌ not implemented yet |
 
 Inputs and relays were checked with a multimeter on the relay contacts.
@@ -686,6 +688,48 @@ the script:
 To leave OTA out of the firmware, change `"STAMPLC_NO_OTA 0"` to `"STAMPLC_NO_OTA 1"` in the
 board's `define` list in `hals.json`.
 
+## Modbus TCP master (Remote Devices)
+
+The StamPLC can also be the **master**: it reads and writes other Modbus TCP devices (remote
+I/O, another PLC, a meter) and gives their values to the program as ordinary addresses.
+Tested with an M5Stack CoreS3 as the slave over Wi-Fi: 4 discrete inputs, 4 coils, one
+input register and one holding register.
+
+1. **+ → Remote Device**. Set **Transport** to **TCP/IP**, the slave's **IP Address**,
+   **Port** (502) and **Slave ID**. Leave **Reconnect** checked: if the slave restarts or
+   the network drops, the master tries again by itself.
+
+2. **Timeout (ms)**: how long the master waits for an answer. 1000 ms worked well with a
+   slave on Wi-Fi, whose answers took about 50 ms on average but sometimes close to a
+   second; with a short timeout those slow answers count as failures.
+
+3. In **IO Tag Mapping**, add one **IO Group** (the **+** on the right) for each block to
+   read or write: name, **Function Code**, **Offset** (first address in the slave),
+   **Length** and **Cycle Time (ms)**. The editor gives every group addresses after the
+   local ones and shows them in the **Address** column; use them in the program like any
+   other variable.
+
+   The names are always seen **from the StamPLC**: a group that writes coils (FC 5, 15) is
+   a PLC output (`%QX…`) even if it lights a lamp on the other device, and a group that
+   reads discrete inputs (FC 2) is a PLC input (`%IX…`).
+
+4. **Cycle Time is per group** (the pencil in the group's row). The master sends a group
+   again only when its time comes, so a change shorter than the cycle may never reach the
+   slave. 100 ms is a good value for I/O that must react quickly; counters and set points
+   can use 1000 ms. A pulse that must always arrive should be lengthened in the program
+   (for example with a `TOF` timer).
+
+5. Compile and upload. The master works only in **RUN**.
+
+Measured with two groups at 100 ms and two at 1000 ms: about 11 requests per second, every
+one answered, and the changes appear on the other side at once.
+
+**If the master does not connect** to a slave that is on the same Wi-Fi network, check
+whether the router has **client isolation** (also called *AP isolation*) turned on. It
+stops two Wi-Fi devices from talking to each other while both still reach the Internet and
+the wired network. Turn it off, or connect one of the two by cable (the StamPLC on
+Ethernet with the slave on Wi-Fi worked straight away).
+
 ## Modbus RTU over RS485
 
 The StamPLC has an RS485 transceiver on board (SIT3088) on the orange **PWR-485** connector.
@@ -875,7 +919,7 @@ value changes the limit). It is for finding what slows the PLC down; leave it at
 | `tools/stamplc/upload_ota.py` | Uploads the compiled program over the network (OTA, Wi-Fi or Ethernet): stops the PLC over Modbus TCP, sends the firmware encrypted and authenticated, waits for the restart |
 | `tools/stamplc/set_rtc_time.py` | Sets the RTC from a computer over Modbus TCP |
 | `src/backend/shared/hardware/board-info-resolver.ts` | Passes `defaultSerial`, `platformOptions`, `networkInterfaces`, `serialPorts` and `rs485FixedPins` from `hals.json` boards to the build |
-| `src/backend/editor/hardware/hardware-module.ts`, `types.ts` | Forward the same fields to the editor screens (board list) |
+| `src/backend/editor/hardware/hardware-module.ts`, `types.ts` | Forward the same fields to the editor screens (board list), and the board's `capabilities` from `hals.json`, so the editor offers what the board declares: TCP/IP for Remote Devices (`modbusTcpMaster`) and only the debugger transports in `debuggerTransports` (before, the screens used the compiler preset alone and offered RTU only) |
 | `src/middleware/shared/utils/modbus-server-profile/resolve.ts` | A board that declares `networkInterfaces` gets Modbus TCP even without a VPP network screen |
 | `src/backend/editor/compiler/compiler-module.ts` | Fix: FQBN options joined with `,` instead of `:` (reported upstream as [#1378](https://github.com/Autonomy-Logic/openplc-editor/issues/1378)) |
 

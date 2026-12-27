@@ -67,6 +67,8 @@ const BoardInfoSchema = z.object({
   networkInterfaces: z.array(z.string()).optional(),
   serialPorts: z.array(z.string()).optional(),
   rs485FixedPins: z.record(z.string(), z.string()).optional(),
+  // Capability overrides merged over the compiler preset by resolveTargetCapabilities
+  capabilities: z.custom<Partial<TargetCapabilities>>().optional(),
 })
 
 type BoardInfo = z.infer<typeof BoardInfoSchema>

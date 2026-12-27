@@ -17,7 +17,10 @@ Working notes for whoever continues the M5Stack StamPLC support in this fork (br
    router or Wi-Fi. Defaults must work out of the box; options go in the board's `define`
    list in `hals.json` or in the project.
 5. **Never block the PLC scan.** The scan runs on core 1. Anything slow (sensors, network,
-   display, OTA) runs non-blocking or in its own FreeRTOS task on core 0.
+   display, OTA) runs non-blocking or in its own FreeRTOS task on core 0. Do not leave
+   `Serial.print` in the scan path either: with nobody reading the USB port, the writes
+   wait, and the PLC first slows down and then stops (seen with debug prints in the
+   Modbus master: one request every 4 s, then no answer at all once the monitor closed).
 6. **Optional hardware costs nothing when absent:** detected automatically when it is safe
    (I2C on PORT.A), or compiled in only when its pin-mapping rows exist (PORT.C, which drives
    a pin high), and always with a `STAMPLC_NO_*` switch (0/1 in `hals.json`) to leave it out.
@@ -203,7 +206,22 @@ compile error). Switches written as `"NAME 0"` (all at 0): `STAMPLC_NO_DISPLAY`,
 
 ## Last state
 
-Tested on the board afterwards: automatic mode with the W5500 removed (power off) goes
+Last module: Modbus TCP master (Remote Devices) and the board capabilities. The editor did
+not forward the `capabilities` of `hals.json` boards to its screens
+(`getAvailableBoards` in `hardware-module.ts`, `BoardInfoSchema` in `types.ts`), so the
+Remote Device form used the compiler preset and offered RTU only. Now they are forwarded
+and merged over the preset by `resolveTargetCapabilities`: the StamPLC offers TCP/IP, and
+the debugger only `modbus-serial`, which is what the backend already used. Simulator,
+Runtime v3 and v4 unchanged (their declared capabilities equal their presets). No change
+in the runtime: `modbus_master*.cpp` and `baremetal_net.cpp` work as they are.
+Tested on the board with a CoreS3 slave (PlatformIO, `emelianov/modbus-esp8266`) on Wi-Fi
+and the StamPLC on Ethernet: discrete inputs (FC 2), coils (FC 15), input register (FC 4)
+and holding register (FC 6); groups at 100 ms and 1000 ms, timeout 1000 ms. Measured with
+temporary prints: about 11 requests per second, all answered, 50-70 ms on average, peaks
+up to about 1 s from the slave's Wi-Fi. A first failure (`timeout`, no SYN-ACK) was the
+test network's Wi-Fi client isolation, not the code; documented in `STAMPLC.md`.
+
+Before that: tested on the board: automatic mode with the W5500 removed (power off) goes
 straight to Wi-Fi, connected about 2 s after power-on, page fine; Ethernet-only project
 started without cable (display `Eth` grey, `Sin cable`, RUN), cable plugged in without a
 restart: `Eth` green with .250 about 2 s later, page fine.
