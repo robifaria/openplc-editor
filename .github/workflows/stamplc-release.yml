@@ -1,0 +1,68 @@
+name: StamPLC AppImage
+
+# Builds the Linux AppImage of this fork and publishes it as a GitHub Release.
+# Runs only when a tag starting with "stamplc-v" is pushed, for example:
+#   git tag stamplc-v1 && git push fork stamplc-v1
+# A tag with a suffix (stamplc-v1-prueba, stamplc-v2-rc1) gives a pre-release.
+# It does not touch the upstream release workflow (tags "v*").
+
+on:
+  push:
+    tags:
+      - 'stamplc-v*'
+
+permissions:
+  contents: write
+
+jobs:
+  appimage:
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22.x'
+          cache: 'npm'
+
+      - name: Cache tool binaries
+        uses: actions/cache@v4
+        with:
+          path: resources/bin
+          key: binaries-Linux-x64-${{ hashFiles('binary-versions.json') }}
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Build and package
+        run: npm run package
+
+      - name: Name the AppImage after the tag
+        run: |
+          mkdir -p out
+          mv release/build/*.AppImage "out/OpenPLC-Editor-StamPLC-${GITHUB_REF_NAME#stamplc-}-x86_64.AppImage"
+          ls -lh out
+
+      - name: Publish the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          PRE=""
+          case "${GITHUB_REF_NAME#stamplc-v}" in *-*) PRE="--prerelease" ;; esac
+          cat > notes.md <<'NOTES'
+          OpenPLC Editor with M5Stack StamPLC support (branch `stamplc`).
+
+          **Linux x64.** Download the `.AppImage`, then:
+
+          ```bash
+          chmod +x OpenPLC-Editor-StamPLC-*.AppImage
+          ./OpenPLC-Editor-StamPLC-*.AppImage
+          ```
+
+          Nothing is installed; your projects stay in their own folders. To update, download the
+          new version and delete the old file. See `STAMPLC.md` in the branch for the board guide.
+          NOTES
+          gh release create "$GITHUB_REF_NAME" out/*.AppImage \
+            --title "StamPLC ${GITHUB_REF_NAME#stamplc-}" --notes-file notes.md --target "$GITHUB_SHA" $PRE
