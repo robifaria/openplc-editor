@@ -1,7 +1,7 @@
 name: StamPLC AppImage
 
-# Builds the Linux AppImage of this fork and publishes it as a GitHub Release.
-# Runs only when a tag starting with "stamplc-v" is pushed, for example:
+# Builds this fork for Linux (AppImage) and Windows (installer) and publishes both
+# as one GitHub Release. Runs only when a tag starting with "stamplc-v" is pushed:
 #   git tag stamplc-v1 && git push fork stamplc-v1
 # A tag with a suffix (stamplc-v1-prueba, stamplc-v2-rc1) gives a pre-release.
 # It does not touch the upstream release workflow (tags "v*").
@@ -15,7 +15,7 @@ permissions:
   contents: write
 
 jobs:
-  appimage:
+  linux:
     runs-on: ubuntu-24.04
     steps:
       - name: Checkout repository
@@ -45,10 +45,83 @@ jobs:
           mv release/build/*.AppImage "out/OpenPLC-Editor-StamPLC-${GITHUB_REF_NAME#stamplc-}-x86_64.AppImage"
           ls -lh out
 
+      - name: Keep the AppImage for the release
+        uses: actions/upload-artifact@v4
+        with:
+          name: linux
+          path: out/*.AppImage
+          retention-days: 1
+          if-no-files-found: error
+
+  windows:
+    runs-on: windows-2022
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22.x'
+          cache: 'npm'
+
+      - name: Cache tool binaries
+        uses: actions/cache@v4
+        with:
+          path: resources/bin
+          key: binaries-Windows-x64-${{ hashFiles('binary-versions.json') }}
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Download binaries for x64
+        run: npx ts-node scripts/download-binaries.ts --arch x64
+
+      # Own name and id, so the installer does not replace an installed official OpenPLC Editor
+      - name: Give the installer its own name
+        shell: bash
+        run: |
+          node -e "
+            const fs = require('fs');
+            const c = JSON.parse(fs.readFileSync('electron-builder.json', 'utf8'));
+            c.appId = 'io.github.robifaria.openplceditor.stamplc';
+            c.productName = 'OpenPLC Editor StamPLC';
+            fs.writeFileSync('electron-builder.json', JSON.stringify(c, null, 2));
+          "
+
+      - name: Build and package
+        run: npm run package
+
+      - name: Name the installer after the tag
+        shell: bash
+        run: |
+          mkdir -p out
+          mv release/build/*.exe "out/OpenPLC-Editor-StamPLC-${GITHUB_REF_NAME#stamplc-}-Setup-x64.exe"
+          ls -lh out
+
+      - name: Keep the installer for the release
+        uses: actions/upload-artifact@v4
+        with:
+          name: windows
+          path: out/*.exe
+          retention-days: 1
+          if-no-files-found: error
+
+  release:
+    needs: [linux, windows]
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Fetch the built files
+        uses: actions/download-artifact@v4
+        with:
+          path: out
+          merge-multiple: true
+
       - name: Publish the release
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
+          ls -lh out
           PRE=""
           case "${GITHUB_REF_NAME#stamplc-v}" in *-*) PRE="--prerelease" ;; esac
           cat > notes.md <<'NOTES'
@@ -61,8 +134,11 @@ jobs:
           ./OpenPLC-Editor-StamPLC-*.AppImage
           ```
 
-          Nothing is installed; your projects stay in their own folders. To update, download the
-          new version and delete the old file. See `STAMPLC.md` in the branch for the board guide.
+          Nothing is installed; your projects stay in their own folders. To update, download the new version and delete the old file.
+
+          **Windows x64.** Download the `Setup-x64.exe` and run it. The installer is not signed, so Windows may show *"Windows protected your PC"*: click **More info**, then **Run anyway**. It installs as *OpenPLC Editor StamPLC*, next to the official OpenPLC Editor if you have it.
+
+          See `STAMPLC.md` in the branch for the board guide.
           NOTES
-          gh release create "$GITHUB_REF_NAME" out/*.AppImage \
+          gh release create "$GITHUB_REF_NAME" out/* --repo "$GITHUB_REPOSITORY" \
             --title "StamPLC ${GITHUB_REF_NAME#stamplc-}" --notes-file notes.md --target "$GITHUB_SHA" $PRE
