@@ -12,6 +12,7 @@ import {
   parseInstalledArduinoState,
   planDependencyInstall,
   planDependencyRemoval,
+  STAMPLC_ARDUINO_CORE,
   STARTUP_ARDUINO_DEPENDENCIES,
 } from '../packages/arduino-dependencies'
 
@@ -182,9 +183,36 @@ describe('missingArduinoCoreHint', () => {
 })
 
 describe('STARTUP_ARDUINO_DEPENDENCIES', () => {
-  it('installs no core at startup: the simulator needs none and boards bring theirs', () => {
-    expect(STARTUP_ARDUINO_DEPENDENCIES.cores).toEqual([])
+  it('installs only the StamPLC core at startup: other boards bring theirs', () => {
+    expect(STARTUP_ARDUINO_DEPENDENCIES.cores).toEqual([STAMPLC_ARDUINO_CORE])
     expect(STARTUP_ARDUINO_DEPENDENCIES.libraries).toEqual(expect.arrayContaining(['Ethernet', 'P1AM']))
+  })
+
+  it('installs the StamPLC core when esp32 is missing, and leaves any installed version alone', () => {
+    const deps = { cores: [STAMPLC_ARDUINO_CORE], libraries: [], gitLibraries: [] }
+    expect(planDependencyInstall(deps, { cores: {}, libraries: [] })).toEqual([
+      { kind: 'core', core: STAMPLC_ARDUINO_CORE },
+    ])
+    expect(planDependencyInstall(deps, { cores: { 'esp32:esp32': '3.0.7' }, libraries: [] })).toEqual([])
+  })
+})
+
+describe('pinned libraries', () => {
+  const deps = { cores: [], libraries: ['M5GFX@0.3.1', 'OneWire'], gitLibraries: [] }
+
+  it('installs a pinned library whose only copy is in the Arduino IDE sketchbook', () => {
+    const installed = { cores: {}, libraries: ['M5GFX', 'OneWire'], ownedLibraryVersions: {} }
+    expect(planDependencyInstall(deps, installed)).toEqual([{ kind: 'library', name: 'M5GFX@0.3.1' }])
+  })
+
+  it('installs a pinned library whose copy in the editor folder has another version', () => {
+    const installed = { cores: {}, libraries: ['M5GFX', 'OneWire'], ownedLibraryVersions: { M5GFX: '0.2.9' } }
+    expect(planDependencyInstall(deps, installed)).toEqual([{ kind: 'library', name: 'M5GFX@0.3.1' }])
+  })
+
+  it('accepts the pinned version in the editor folder and any copy of an unpinned library', () => {
+    const installed = { cores: {}, libraries: ['M5GFX', 'OneWire'], ownedLibraryVersions: { M5GFX: '0.3.1' } }
+    expect(planDependencyInstall(deps, installed)).toEqual([])
   })
 })
 
@@ -226,6 +254,7 @@ describe('parseInstalledArduinoState', () => {
       ownedCores: { 'arduino:avr': '1.8.6' },
       libraries: ['EthernetENC', 'Ethernet'],
       ownedLibraries: ['EthernetENC'],
+      ownedLibraryVersions: {},
     })
   })
 
@@ -235,7 +264,18 @@ describe('parseInstalledArduinoState', () => {
       ownedCores: {},
       libraries: [],
       ownedLibraries: [],
+      ownedLibraryVersions: {},
     })
+  })
+
+  it('records the version of the libraries in the editor folder only', () => {
+    const list = JSON.stringify({
+      installed_libraries: [
+        { library: { name: 'M5GFX', location: 'ide', version: '0.1.17' } },
+        { library: { name: 'VL53L0X', location: 'user', version: '1.3.1' } },
+      ],
+    })
+    expect(parseInstalledArduinoState('{}', list).ownedLibraryVersions).toEqual({ VL53L0X: '1.3.1' })
   })
 
   it('throws on output that is not a JSON object', () => {

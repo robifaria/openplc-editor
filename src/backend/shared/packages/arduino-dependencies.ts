@@ -35,6 +35,8 @@ export interface ArduinoCoreDependency {
   version?: string
   /** Extra board-manager index the core is published in. */
   boardManagerUrl?: string
+  /** Satisfied by any installed version: `version` is only what gets installed when the core is missing. */
+  onlyIfMissing?: boolean
 }
 
 export interface ArduinoDependencies {
@@ -48,6 +50,8 @@ export interface ArduinoDependencies {
 export interface InstalledArduinoState {
   cores: Readonly<Record<string, string>>
   libraries: readonly string[]
+  /** Versions of the libraries in the editor's own folder (`user`); a pinned `Name@version` is only satisfied there. */
+  ownedLibraryVersions?: Readonly<Record<string, string>>
 }
 
 /** The installed state plus the cores and libraries in the editor's own folders, the only ones an uninstall removes. */
@@ -97,15 +101,20 @@ export function parseInstalledArduinoState(coreListJson: string, libListJson: st
   }
   const libraries = new Set<string>()
   const ownedLibraries = new Set<string>()
+  const ownedLibraryVersions: Record<string, string> = {}
   for (const entry of listField(parseJsonObject(libListJson, 'lib list'), 'installed_libraries')) {
     const library = isRecord(entry.library) ? entry.library : {}
     const name = stringField(library, 'name')
     const location = stringField(library, 'location') ?? ''
     if (!name || !USABLE_LIBRARY_LOCATIONS.has(location)) continue
     libraries.add(name)
-    if (location === 'user') ownedLibraries.add(name)
+    if (location === 'user') {
+      ownedLibraries.add(name)
+      const version = stringField(library, 'version')
+      if (version) ownedLibraryVersions[name] = version
+    }
   }
-  return { cores, ownedCores, libraries: [...libraries], ownedLibraries: [...ownedLibraries] }
+  return { cores, ownedCores, libraries: [...libraries], ownedLibraries: [...ownedLibraries], ownedLibraryVersions }
 }
 
 export type DependencyStep =
@@ -153,6 +162,23 @@ export function collectArduinoDependencies(manifest: Pick<PackageManifest, 'devi
   return { cores: [...cores.values()], libraries: [...libraries.values()], gitLibraries: [...gitLibraries.values()] }
 }
 
+/**
+ * Whether library @p reference is already there. A plain name is satisfied by any usable copy. A pinned
+ * `Name@version` is satisfied only by that version in the editor's own folder: a copy of the same name in the
+ * Arduino IDE sketchbook may be another version (an old M5GFX there broke the StamPLC firmware at start-up), and
+ * arduino-cli would then never install the pinned one.
+ */
+function librarySatisfied(
+  reference: string,
+  present: ReadonlySet<string>,
+  ownedVersions: Readonly<Record<string, string>> | undefined,
+): boolean {
+  const name = libraryName(reference)
+  const at = reference.indexOf('@')
+  if (at <= 0 || ownedVersions === undefined) return present.has(name)
+  return ownedVersions[name] === reference.slice(at + 1)
+}
+
 /** The steps still needed for @p dependencies: cores first, then git libraries, then index libraries. */
 export function planDependencyInstall(
   dependencies: ArduinoDependencies,
@@ -162,14 +188,15 @@ export function planDependencyInstall(
   const steps: DependencyStep[] = []
   for (const core of dependencies.cores) {
     const version = installed.cores[core.id]
-    const satisfied = version !== undefined && (core.version === undefined || core.version === version)
+    const satisfied =
+      version !== undefined && (core.version === undefined || core.onlyIfMissing === true || core.version === version)
     if (!satisfied) steps.push({ kind: 'core', core })
   }
   for (const library of dependencies.gitLibraries) {
     if (!present.has(library.name)) steps.push({ kind: 'git-library', library })
   }
   for (const reference of dependencies.libraries) {
-    if (!present.has(libraryName(reference))) steps.push({ kind: 'library', name: reference })
+    if (!librarySatisfied(reference, present, installed.ownedLibraryVersions)) steps.push({ kind: 'library', name: reference })
   }
   return steps
 }
@@ -269,12 +296,24 @@ export function missingArduinoCoreHint(options: { surface: DependencyHintSurface
     options.surface === 'cli'
       ? 'Reinstall the board package with: openplc-cli packages install <file.vpp>'
       : 'Open File > Board Package Manager..., select the board package and click Reinstall.'
-  return `The Arduino core for this device is not installed. ${repair} Then build again.`
+  return `The Arduino core for this device is not installed. ${repair} Then build again. For the M5Stack StamPLC the editor installs it at start: restart the editor and wait for "Arduino components installed." in the console.`
 }
 
-/** What the editor installs at startup when missing: the global libraries. Board cores come with their packages. */
+/**
+ * The M5Stack StamPLC's core. The board comes from `hals.json`, not from a package, so no package brings it; the
+ * version is the one the board is tested with. Installed only when esp32:esp32 is missing, so it never replaces a
+ * version a package or the user installed.
+ */
+export const STAMPLC_ARDUINO_CORE: ArduinoCoreDependency = {
+  id: 'esp32:esp32',
+  version: '3.3.10',
+  boardManagerUrl: 'https://espressif.github.io/arduino-esp32/package_esp32_index.json',
+  onlyIfMissing: true,
+}
+
+/** What the editor installs at startup when missing: the global libraries and the StamPLC's core. Other board cores come with their packages. */
 export const STARTUP_ARDUINO_DEPENDENCIES: ArduinoDependencies = {
-  cores: [],
+  cores: [STAMPLC_ARDUINO_CORE],
   libraries: [...GLOBAL_ARDUINO_LIBRARIES],
   gitLibraries: [],
 }
