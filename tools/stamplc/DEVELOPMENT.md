@@ -31,6 +31,11 @@ Working notes for whoever continues the M5Stack StamPLC support in this fork (br
    a pin high), and always with a `STAMPLC_NO_*` switch (0/1 in `hals.json`) to leave it out.
 7. **No secrets in the fork.** The Wi-Fi password lives only in the private project
    (`devices/configuration.json`) and in the firmware built from it.
+8. **English for everything.** Code, comments, messages, web page, display, docs and commit
+   messages are in English, so anyone can read them and the browser can translate them. The
+   pin tools keep a Spanish option (`--lang es`). Internal names that the page, the firmware
+   and the tools share (`/estado.json`, `/mando`, error codes such as `clave`) stay as they
+   are: renaming them would break the tools for nothing.
 
 Changes are usually delivered as one-shot Python patch scripts (exact-text anchors, refuse to
 apply twice) that are run on the fork and then committed; the scripts themselves are not
@@ -211,7 +216,14 @@ compile error). Switches written as `"NAME 0"` (all at 0): `STAMPLC_NO_DISPLAY`,
 
 ## Last state
 
-Last module: English everywhere, stage 2: default pin aliases in English in `set_pins.py`
+Last module: English everywhere, stage 3: the comments of `stamplc.cpp` (398, each on its own
+line, so the file keeps its 3184 lines) and the docstrings and comments of `set_pins.py`,
+`set_pins_gui.py` and `list_io.py`. Checked that only comments changed: both versions of
+`stamplc.cpp` with the comments stripped by the compiler (`gcc -fpreprocessed -dD -E`) are
+identical. Tested on the board: build, upload, RUN, web page. With this, English everywhere
+is done (rule 8).
+
+Before that: English everywhere, stage 2: default pin aliases in English in `set_pins.py`
 (`RELAY1`…`RELAY4`, `LED_RED`/`GREEN`/`BLUE`, `DISPLAY_OFF`, `RTC_BATT_LOW`, `BOARD_TEMP`,
 `CURRENT_MA`, `TIME_HHMM`, `WEEKDAY`, `DISPLAY_PAGE`). `set_pins.py` keeps the aliases a
 project already has (by pin number), so existing projects keep theirs. The network tools

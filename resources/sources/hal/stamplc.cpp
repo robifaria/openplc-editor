@@ -12,9 +12,9 @@
 #include "Arduino.h"
 #include "defines.h"
 
-// Opciones en la lista define del StamPLC en hals.json, con 0 o 1 (vienen todas a 0):
-// "STAMPLC_NO_WEB 1" quita la pagina web, "STAMPLC_CYCLE_STATS 1" enciende la medida del
-// ciclo, etc. Escrita sin numero, como antes, una opcion cuenta como 1.
+// Options in the StamPLC define list in hals.json, with 0 or 1 (all come at 0):
+// "STAMPLC_NO_WEB 1" removes the web page, "STAMPLC_CYCLE_STATS 1" turns the PLC scan
+// measure on, etc. Written without a number, as before, an option counts as 1.
 #if defined(STAMPLC_NO_TOF) && ((STAMPLC_NO_TOF + 0) || (0 - STAMPLC_NO_TOF - 1 == 1))
 #define STAMPLC_OPT_NO_TOF
 #endif
@@ -34,25 +34,25 @@
 #define STAMPLC_OPT_CYCLE_STATS
 #endif
 
-// Unit ToF (VL53L0X) en PORT.A: se detecta sola al arrancar y cada pocos segundos.
-// "STAMPLC_NO_TOF 1" en hals.json la quita del firmware.
+// Unit ToF (VL53L0X) on PORT.A: detected by itself at start-up and every few seconds.
+// "STAMPLC_NO_TOF 1" in hals.json leaves it out of the firmware.
 #if !defined(STAMPLC_OPT_NO_TOF)
 #define STAMPLC_TOF
-#include <VL53L0X.h>  // libreria de Pololu
+#include <VL53L0X.h>  // Pololu library
 #endif
 
-// Unit ENV-III (SHT30 + QMP6988) en PORT.A: temperatura, humedad y presion; se detecta sola.
-// "STAMPLC_NO_ENV3 1" en hals.json la quita del firmware.
+// Unit ENV-III (SHT30 + QMP6988) on PORT.A: temperature, humidity and pressure; detected by itself.
+// "STAMPLC_NO_ENV3 1" in hals.json leaves it out of the firmware.
 #if !defined(STAMPLC_OPT_NO_ENV3)
 #define STAMPLC_ENV3
 #endif
 #if defined(STAMPLC_TOF) || defined(STAMPLC_ENV3)
-#define STAMPLC_PORTA  // hay algun sensor que buscar en PORT.A
+#define STAMPLC_PORTA  // there is some sensor to look for on PORT.A
 #endif
-// W5500 en el StamPLC-Bus. Con MBETH_ESP_SPI (hals.json) lo lleva el controlador del ESP32
-// (ETH, lwIP en el nucleo 0), que arranca el runtime: proyecto en Ethernet, o en Wi-Fi con
-// Ethernet automatico (MBTCP_WIFI_ETH_AUTO: si al arrancar hay cable, se usa Ethernet). La
-// web, la subida y la hora van igual por las dos redes.
+// W5500 on the StamPLC-Bus. With MBETH_ESP_SPI (hals.json) it is driven by the ESP32 driver
+// (ETH, lwIP on core 0), started by the runtime: Ethernet project, or Wi-Fi project with
+// automatic Ethernet (MBTCP_WIFI_ETH_AUTO: with a cable at start-up, Ethernet is used). The
+// web page, the upload and the time work the same on both networks.
 #if defined(MBETH_ESP_SPI) && \
     (defined(MBTCP_ETHERNET) || (defined(MBTCP_WIFI) && defined(MBTCP_WIFI_ETH_AUTO)))
 #define STAMPLC_ETH_IDF
@@ -60,16 +60,16 @@
 #include <ETH.h>
 #include <driver/gpio.h>
 #endif
-// Sin MBETH_ESP_SPI el W5500 no tiene controlador en este HAL
+// Without MBETH_ESP_SPI the W5500 has no driver in this HAL
 #if !defined(STAMPLC_ETH_IDF) && \
     (defined(MBTCP_ETHERNET) || (defined(MBTCP_WIFI) && defined(MBTCP_WIFI_ETH_AUTO)))
 #error "StamPLC: Ethernet needs MBETH_ESP_SPI and its pins in the board's define list (hals.json)"
 #endif
 #if !defined(MBTCP_ETHERNET) && defined(MBTCP_WIFI) && defined(MBTCP_WIFI_ETH_AUTO)
-extern bool mbtcp_on_ethernet;  // modbus_tcp.cpp: el arranque eligio Ethernet
+extern bool mbtcp_on_ethernet;  // modbus_tcp.cpp: the start-up chose Ethernet
 #endif
 
-// Red en uso: Ethernet fijo, o Ethernet elegido al arrancar en modo automatico
+// Network in use: fixed Ethernet, or Ethernet chosen at start-up in automatic mode
 inline bool netIsEthernet() {
 #if defined(MBTCP_ETHERNET)
   return true;
@@ -80,7 +80,7 @@ inline bool netIsEthernet() {
 #endif
 }
 
-// La red en uso tiene IP (para empezar a escuchar o a pedir la hora)
+// The network in use has an IP (to start listening or to ask for the time)
 inline bool netUp() {
 #if defined(STAMPLC_ETH_IDF)
   if (netIsEthernet()) return ETH.linkUp() && ETH.localIP() != IPAddress(0, 0, 0, 0);
@@ -92,11 +92,11 @@ extern "C" {
 #include "openplc.h"
 }
 
-// OTA: subir el firmware por red con tools/stamplc/upload_ota.py. Solo con el PLC en STOP.
-// La atiende su propia tarea en el nucleo 0, por Wi-Fi o por Ethernet.
-// "STAMPLC_NO_OTA 1" en hals.json la quita del firmware.
-// Proyecto en Wi-Fi: la contrasena del Wi-Fi. Proyecto solo Ethernet: la contrasena de
-// subida (upload_password en la red del proyecto, que el editor pasa como MBTCP_UPLOAD_PWD).
+// OTA: upload the firmware over the network with tools/stamplc/upload_ota.py. Only in STOP.
+// Served by its own task on core 0, over Wi-Fi or Ethernet.
+// "STAMPLC_NO_OTA 1" in hals.json leaves it out of the firmware.
+// Wi-Fi project: the Wi-Fi password. Ethernet-only project: the upload password
+// (upload_password in the project network, passed by the editor as MBTCP_UPLOAD_PWD).
 #if !defined(STAMPLC_OPT_NO_OTA) && ((defined(MBTCP_WIFI) && defined(MBTCP_PWD)) || \
                                  (defined(MBTCP_ETHERNET) && defined(MBTCP_UPLOAD_PWD)))
 #define STAMPLC_OTA
@@ -109,9 +109,9 @@ extern "C" {
 #include <esp_random.h>
 #include <esp_mac.h>
 #endif
-// Pagina web de estado en http://IP/, por Wi-Fi o por Ethernet con ETH; con OTA, tambien
-// RUN/STOP, hora y subida con contrasena. La red guardada, el Wi-Fi propio y la busqueda de
-// redes, solo con Wi-Fi (STAMPLC_WEB_WIFI). "STAMPLC_NO_WEB 1" la quita.
+// Status web page at http://IP/, over Wi-Fi or over Ethernet with ETH; with OTA, also
+// RUN/STOP, time and upload with password. The saved network, the own Wi-Fi and the network
+// scan, only with Wi-Fi (STAMPLC_WEB_WIFI). "STAMPLC_NO_WEB 1" removes it.
 #if (defined(MBTCP_WIFI) || defined(STAMPLC_ETH_IDF)) && !defined(STAMPLC_OPT_NO_WEB)
 #define STAMPLC_WEB
 #endif
@@ -119,11 +119,11 @@ extern "C" {
 #define STAMPLC_WEB_WIFI
 #endif
 #if defined(STAMPLC_WEB)
-extern "C" uint8_t runtime_request_plc_state(uint8_t desired_state);  // RUN/STOP desde la web
-#include <Preferences.h>  // red Wi-Fi guardada desde la web (NVS)
+extern "C" uint8_t runtime_request_plc_state(uint8_t desired_state);  // RUN/STOP from the web page
+#include <Preferences.h>  // Wi-Fi network saved from the web page (NVS)
 #endif
 #if defined(STAMPLC_OTA)
-volatile int8_t g_ota_pct = -1;      // -1 sin subida; 0..100 durante la subida
+volatile int8_t g_ota_pct = -1;      // -1 no upload; 0..100 during the upload
 #endif
 
 #ifndef STAMPLC_I2C_SDA
@@ -142,17 +142,17 @@ volatile int8_t g_ota_pct = -1;      // -1 sin subida; 0..100 durante la subida
 #define STAMPLC_PI4IOE_ADDR 0x43
 #endif
 
-// G3 = RST compartido del AW9523B y del PI4IOE5V6408 (activo en bajo)
+// G3 = RST shared by the AW9523B and the PI4IOE5V6408 (active low)
 #ifndef STAMPLC_IOEXP_RST
 #define STAMPLC_IOEXP_RST 3
 #endif
 
-// GPIO38 = interruptor de alimentación del LED RGB (Stamp-S3A), activo en alto
+// GPIO38 = power switch of the RGB LED (Stamp-S3A), active high
 #ifndef STAMPLC_RGB_PWR
 #define STAMPLC_RGB_PWR 38
 #endif
 
-// Zona horaria del RTC (formato POSIX TZ) y servidores NTP. hals.json fija la zona.
+// RTC time zone (POSIX TZ format) and NTP servers. hals.json sets the zone.
 #ifndef STAMPLC_TZ
 #define STAMPLC_TZ "UTC0"
 #endif
@@ -165,9 +165,9 @@ volatile int8_t g_ota_pct = -1;      // -1 sin subida; 0..100 durante la subida
 #define STAMPLC_NTP_SERVER2 "time.google.com"
 #endif
 
-// Sonda DS18B20 en el PORT.C: datos G5. Por defecto ningun pin la alimenta: se alimenta
-// con un regulador de 3,3 V desde el 5 V del PORT.C (masa comun). Con
-// STAMPLC_1WIRE_PWR_PIN 4 (lista define de hals.json) G4 se pone a 3,3 V para alimentarla.
+// DS18B20 probe on PORT.C: data G5. By default no pin powers it: it is powered by a
+// 3.3 V regulator from the PORT.C 5 V (common ground). With
+// STAMPLC_1WIRE_PWR_PIN 4 (hals.json define list) G4 goes to 3.3 V to power it.
 #ifndef STAMPLC_1WIRE_PIN
 #define STAMPLC_1WIRE_PIN 5
 #endif
@@ -176,18 +176,18 @@ volatile int8_t g_ota_pct = -1;      // -1 sin subida; 0..100 durante la subida
 #define STAMPLC_1WIRE_PWR_PIN -1
 #endif
 
-// --- Filas de los sensores opcionales ---
-// El editor da las direcciones por posicion y pasa los numeros de pin de las filas, en el
-// mismo orden, en PINMASK_DIN y PINMASK_AIN (defines.h). El numero de pin identifica al
-// sensor: se busca su fila y su posicion es la direccion (la fila 6 es %IW6; la 14, %IX1.6).
-// Asi, si se borra una fila y las demas se corren, cada dato sigue a la suya.
-// La lista se lee como texto para que una fila con el pin en blanco no rompa la compilacion.
+// --- Rows of the optional sensors ---
+// The editor gives the addresses by position and passes the pin numbers of the rows, in the
+// same order, in PINMASK_DIN and PINMASK_AIN (defines.h). The pin number identifies the
+// sensor: its row is looked up and its position is the address (row 6 is %IW6; row 14, %IX1.6).
+// So, if a row is deleted and the others move up, each value follows its own row.
+// The list is read as text so that a row with a blank pin does not break the build.
 #define STAMPLC_LIST_TEXT_(...) #__VA_ARGS__
 #define STAMPLC_LIST_TEXT(...) STAMPLC_LIST_TEXT_(__VA_ARGS__)
 
 namespace {
 
-// Posicion (desde 0) del pin en la lista, o -1 si no esta. Se calcula al compilar.
+// Position (from 0) of the pin in the list, or -1 if it is not there. Computed at build time.
 constexpr int stamplcPinRow(const char *list, int pin) {
   int row = 0;
   int value = -1;
@@ -217,11 +217,11 @@ constexpr int ROW_ENV_TEMP  = stamplcPinRow(STAMPLC_LIST_TEXT(PINMASK_AIN), 38);
 constexpr int ROW_ENV_HUM   = stamplcPinRow(STAMPLC_LIST_TEXT(PINMASK_AIN), 39);
 constexpr int ROW_ENV_PRES  = stamplcPinRow(STAMPLC_LIST_TEXT(PINMASK_AIN), 43);
 
-// Las filas basicas (entradas, botones, RTC, NTP, medidas de la placa) van por posicion fija,
-// asi que tienen que estar todas y antes que las opcionales. Si una opcional queda entre
-// ellas (porque se borro una basica), los datos se pisarian: se para la compilacion.
-constexpr int STAMPLC_BASIC_DIN_ROWS = 14;  // pines 0..7 y 20..25 -> %IX0.0 .. %IX1.5
-constexpr int STAMPLC_BASIC_AIN_ROWS = 6;   // pines 30..35 -> %IW0 .. %IW5
+// The basic rows (inputs, buttons, RTC, NTP, board measures) go by fixed position,
+// so they must all be there, before the optional ones. If an optional one sits among
+// them (because a basic one was deleted), values would overlap: the build stops.
+constexpr int STAMPLC_BASIC_DIN_ROWS = 14;  // pins 0..7 and 20..25 -> %IX0.0 .. %IX1.5
+constexpr int STAMPLC_BASIC_AIN_ROWS = 6;   // pins 30..35 -> %IW0 .. %IW5
 constexpr bool stamplcRowOk(int row, int basic) { return row < 0 || row >= basic; }
 static_assert(stamplcRowOk(ROW_DS_OK, STAMPLC_BASIC_DIN_ROWS) &&
               stamplcRowOk(ROW_TOF_OK, STAMPLC_BASIC_DIN_ROWS) &&
@@ -235,7 +235,7 @@ static_assert(stamplcRowOk(ROW_DS_TEMP, STAMPLC_BASIC_AIN_ROWS) &&
               stamplcRowOk(ROW_ENV_PRES, STAMPLC_BASIC_AIN_ROWS),
               "StamPLC pin mapping: basic Analog Input rows are missing (pins 30..35) "
               "or an optional row (36, 37, 38, 39, 43) comes before them");
-// --- AW9523B (entradas optoacopladas y relés) ---
+// --- AW9523B (optocoupled inputs and relays) ---
 constexpr uint8_t REG_INPUT_P0    = 0x00;
 constexpr uint8_t REG_INPUT_P1    = 0x01;
 constexpr uint8_t REG_OUTPUT_P0   = 0x02;
@@ -245,22 +245,22 @@ constexpr uint8_t REG_GCR         = 0x11;
 constexpr uint8_t REG_LEDMODE_P0  = 0x12;
 constexpr uint8_t REG_LEDMODE_P1  = 0x13;
 
-// P0_0..P0_3 controlan los 4 relés de StamPLC (0 = salida)
+// P0_0..P0_3 drive the 4 relays of the StamPLC (0 = output)
 constexpr uint8_t RELAY_MASK_P0   = 0x0F;
 constexpr uint8_t GCR_P0_PUSHPULL = 0x10;
 
-// --- PI4IOE5V6408 (botones, LED RGB, retroiluminación) ---
-constexpr uint8_t PI_REG_IO_DIR   = 0x03;  // 1 = salida
+// --- PI4IOE5V6408 (buttons, RGB LED, backlight) ---
+constexpr uint8_t PI_REG_IO_DIR   = 0x03;  // 1 = output
 constexpr uint8_t PI_REG_OUTPUT   = 0x05;
-constexpr uint8_t PI_REG_HIGH_Z   = 0x07;  // 1 = alta impedancia
-constexpr uint8_t PI_REG_PULL_EN  = 0x0B;  // 1 = pull activado
+constexpr uint8_t PI_REG_HIGH_Z   = 0x07;  // 1 = high impedance
+constexpr uint8_t PI_REG_PULL_EN  = 0x0B;  // 1 = pull enabled
 constexpr uint8_t PI_REG_PULL_SEL = 0x0D;  // 1 = pull-up
 constexpr uint8_t PI_REG_INPUT    = 0x0F;
 
-// Botones: P2 = A, P1 = B, P0 = C (activos en bajo, sin pull-up externo)
+// Buttons: P2 = A, P1 = B, P0 = C (active low, no external pull-up)
 constexpr uint8_t BUTTON_MASK     = 0x07;
 
-// LED RGB: P6 = rojo, P5 = verde, P4 = azul (activos en bajo: 0 = encendido)
+// RGB LED: P6 = red, P5 = green, P4 = blue (active low: 0 = on)
 constexpr uint8_t LED_R_BIT       = 6;
 constexpr uint8_t LED_G_BIT       = 5;
 constexpr uint8_t LED_B_BIT       = 4;
@@ -269,9 +269,9 @@ constexpr uint8_t LED_MASK        = 0x70;
 bool g_aw9523_ok = false;
 bool g_pi4ioe_ok = false;
 uint8_t g_out_p0_cache = 0x00;
-uint8_t g_pi_out_cache = 0x00;  // copia del registro de salida del PI4IOE5V6408
-constexpr uint8_t LCD_BL_MASK  = 0x80;  // P7: retroiluminacion de la pantalla, activa en bajo
-volatile bool g_display_off = false;    // %QX0.7 = 1: pantalla apagada
+uint8_t g_pi_out_cache = 0x00;  // copy of the PI4IOE5V6408 output register
+constexpr uint8_t LCD_BL_MASK  = 0x80;  // P7: display backlight, active low
+volatile bool g_display_off = false;    // %QX0.7 = 1: display off
 
 bool i2cWriteReg(uint8_t addr, uint8_t reg, uint8_t val) {
   Wire.beginTransmission(addr);
@@ -297,24 +297,24 @@ bool awReadReg(uint8_t reg, uint8_t &out) {
   return i2cReadReg(STAMPLC_AW9523_ADDR, reg, out);
 }
 
-// Activa bits en un registro del PI4IOE5V6408 sin tocar los demás
+// Sets bits in a PI4IOE5V6408 register without touching the others
 bool piSetBits(uint8_t reg, uint8_t mask) {
   uint8_t val = 0;
   if (!i2cReadReg(STAMPLC_PI4IOE_ADDR, reg, val)) return false;
   return i2cWriteReg(STAMPLC_PI4IOE_ADDR, reg, static_cast<uint8_t>(val | mask));
 }
 
-// Desactiva bits en un registro del PI4IOE5V6408 sin tocar los demás
+// Clears bits in a PI4IOE5V6408 register without touching the others
 bool piClearBits(uint8_t reg, uint8_t mask) {
   uint8_t val = 0;
   if (!i2cReadReg(STAMPLC_PI4IOE_ADDR, reg, val)) return false;
   return i2cWriteReg(STAMPLC_PI4IOE_ADDR, reg, static_cast<uint8_t>(val & ~mask));
 }
 
-// --- Acceso a las tablas de E/S ---
-// El editor dimensiona las tablas segun el proyecto (MAX_* en defines.h): una direccion sin
-// fila en el pin mapping puede no tener hueco, y una tabla puede medir 0. Usar siempre estas
-// funciones, nunca bool_input[][], int_input[], bool_output[][] ni int_output[] directamente.
+// --- Access to the I/O tables ---
+// The editor sizes the tables for the project (MAX_* in defines.h): an address without a
+// pin-mapping row may have no slot, and a table may be 0 long. Always use these
+// functions, never bool_input[][], int_input[], bool_output[][] or int_output[] directly.
 void setInputBit(unsigned byte_idx, unsigned bit_idx, bool value) {
   if (byte_idx >= MAX_DIGITAL_INPUT / 8 || bit_idx >= 8) return;
   IEC_BOOL *slot = bool_input[byte_idx][bit_idx];
@@ -327,7 +327,7 @@ void setInputWord(unsigned idx, IEC_UINT value) {
   if (slot != nullptr) *slot = value;
 }
 
-// Lo mismo por fila (ROW_*); -1 = esa fila no esta en el pin mapping: no hace nada
+// The same by row (ROW_*); -1 = that row is not in the pin mapping: does nothing
 void setInputBitRow(int row, bool value) {
   if (row >= 0) setInputBit(row / 8, row % 8, value);
 }
@@ -336,13 +336,13 @@ void setInputWordRow(int row, IEC_UINT value) {
   if (row >= 0) setInputWord(row, value);
 }
 
-// Hueco de %QW, o nullptr si no existe
+// %QW slot, or nullptr if it does not exist
 IEC_UINT *outputWord(unsigned idx) {
   if (idx >= MAX_ANALOG_OUTPUT) return nullptr;
   return int_output[idx];
 }
 
-// Salida %QX; false si no existe
+// %QX output; false if it does not exist
 bool plcOutput(unsigned byte_idx, unsigned bit_idx) {
   if (byte_idx >= MAX_DIGITAL_OUTPUT / 8 || bit_idx >= 8) return false;
   const IEC_BOOL *slot = bool_output[byte_idx][bit_idx];
@@ -375,12 +375,12 @@ void updateRelays() {
 void updateLed() {
   if (!g_pi4ioe_ok) return;
 
-  // Partimos de todos los colores apagados (bits a 1) y bajamos los encendidos
+  // Start with all colours off (bits at 1) and clear the ones that are on
   uint8_t next = static_cast<uint8_t>(g_pi_out_cache | LED_MASK);
-  if (plcOutput(0, 4)) next &= static_cast<uint8_t>(~(1U << LED_R_BIT));  // %QX0.4 rojo
-  if (plcOutput(0, 5)) next &= static_cast<uint8_t>(~(1U << LED_G_BIT));  // %QX0.5 verde
-  if (plcOutput(0, 6)) next &= static_cast<uint8_t>(~(1U << LED_B_BIT));  // %QX0.6 azul
-  // %QX0.7 = 1 apaga la pantalla (P7 a 1 = retroiluminacion apagada)
+  if (plcOutput(0, 4)) next &= static_cast<uint8_t>(~(1U << LED_R_BIT));  // %QX0.4 red
+  if (plcOutput(0, 5)) next &= static_cast<uint8_t>(~(1U << LED_G_BIT));  // %QX0.5 green
+  if (plcOutput(0, 6)) next &= static_cast<uint8_t>(~(1U << LED_B_BIT));  // %QX0.6 blue
+  // %QX0.7 = 1 switches the display off (P7 at 1 = backlight off)
   const bool display_off = plcOutput(0, 7);
   g_display_off = display_off;
   if (display_off) {
@@ -397,22 +397,22 @@ void updateLed() {
     Serial.println("[HAL:StamPLC] I2C write failed on the RGB LED");
   }
 }
-// --- Sensores: LM75B (temperatura de la placa) e INA226 (tension/corriente) ---
+// --- Sensors: LM75B (board temperature) and INA226 (voltage/current) ---
 constexpr uint8_t LM75_ADDR        = 0x48;
-constexpr uint8_t LM75_REG_TEMP    = 0x00;  // 11 bits en complemento a dos, 0,125 C
+constexpr uint8_t LM75_REG_TEMP    = 0x00;  // 11 bits in two's complement, 0.125 C
 constexpr uint8_t INA226_ADDR      = 0x40;
-constexpr uint8_t INA_REG_SHUNT    = 0x01;  // 2,5 uV/LSB -> con shunt de 10 mOhm = 0,25 mA/LSB
-constexpr uint8_t INA_REG_BUS      = 0x02;  // 1,25 mV/LSB (SYS_VIN)
-constexpr uint32_t SENSOR_PERIOD_MS = 500;  // no hace falta leerlos en cada ciclo
+constexpr uint8_t INA_REG_SHUNT    = 0x01;  // 2.5 uV/LSB -> with a 10 mOhm shunt = 0.25 mA/LSB
+constexpr uint8_t INA_REG_BUS      = 0x02;  // 1.25 mV/LSB (SYS_VIN)
+constexpr uint32_t SENSOR_PERIOD_MS = 500;  // no need to read them every scan
 
 bool g_sensors_read_once = false;
 uint32_t g_last_sensor_ms = 0;
-int16_t g_temp_dc = 0;   // decimas de grado C
+int16_t g_temp_dc = 0;   // tenths of a degree C
 uint16_t g_vin_mv = 0;   // mV
-int16_t g_cur_ma = 0;    // mA, salida del conector IO (getIoSocketOutputCurrent en M5StamPLC)
-volatile int16_t g_wifi_rssi = 0;  // dBm de la senal Wi-Fi; 0 = sin conexion
+int16_t g_cur_ma = 0;    // mA, output of the IO connector (getIoSocketOutputCurrent in M5StamPLC)
+volatile int16_t g_wifi_rssi = 0;  // dBm of the Wi-Fi signal; 0 = not connected
 #if defined(STAMPLC_WEB_WIFI) && defined(STAMPLC_OTA)
-volatile bool g_ap_active = false;  // Wi-Fi propio de configuracion encendido (192.168.4.1)
+volatile bool g_ap_active = false;  // own configuration Wi-Fi on (192.168.4.1)
 char g_ap_name[24] = "";            // "StamPLC-XXXX"
 #endif
 
@@ -427,27 +427,27 @@ bool i2cReadWord(uint8_t addr, uint8_t reg, uint16_t &out) {
   return true;
 }
 
-// --- RTC RX8130CE (0x32): lectura (%IX1.3, %IW3, %IW4) y puesta en hora (%QW0-%QW1) ---
+// --- RTC RX8130CE (0x32): reading (%IX1.3, %IW3, %IW4) and setting (%QW0-%QW1) ---
 constexpr uint8_t RX8130_ADDR      = 0x32;
-constexpr uint8_t RX8130_REG_SEC   = 0x10;  // 0x10..0x16: seg, min, hora, dia semana, dia, mes, anio (BCD)
+constexpr uint8_t RX8130_REG_SEC   = 0x10;  // 0x10..0x16: sec, min, hour, weekday, day, month, year (BCD)
 constexpr uint8_t RX8130_REG_FLAG  = 0x1D;
-constexpr uint8_t RX8130_FLAG_VLF  = 0x02;  // 1 = hora perdida (tension baja); se borra al grabar la hora
-constexpr uint8_t RX8130_FLAG_VBLF = 0x80;  // 1 = bateria de respaldo baja (VBAT < 2,4 V), solo con VDD
+constexpr uint8_t RX8130_FLAG_VLF  = 0x02;  // 1 = time lost (low voltage); cleared when the time is written
+constexpr uint8_t RX8130_FLAG_VBLF = 0x80;  // 1 = backup battery low (VBAT < 2.4 V), only with VDD
 constexpr uint8_t RX8130_REG_CTRL1 = 0x1F;
-constexpr uint8_t RX8130_CTRL1_CHGEN = 0x20;  // carga de la celda de respaldo
-constexpr uint8_t RX8130_CTRL1_INIEN = 0x10;  // conmutacion a la celda de respaldo
+constexpr uint8_t RX8130_CTRL1_CHGEN = 0x20;  // charging of the backup cell
+constexpr uint8_t RX8130_CTRL1_INIEN = 0x10;  // switch-over to the backup cell
 
 bool g_rtc_ok = false;       // %IX1.3
-bool g_rtc_bat_low = false;  // %IX1.4: bateria de respaldo baja (VBLF)
-uint16_t g_rtc_hhmm = 0;     // %IW3: hora*100 + minuto
-uint16_t g_rtc_wday = 0;     // %IW4: 1 = lunes ... 7 = domingo
+bool g_rtc_bat_low = false;  // %IX1.4: backup battery low (VBLF)
+uint16_t g_rtc_hhmm = 0;     // %IW3: hour*100 + minute
+uint16_t g_rtc_wday = 0;     // %IW4: 1 = Monday ... 7 = Sunday
 
 uint8_t bcdToBin(uint8_t v) { return static_cast<uint8_t>((v >> 4) * 10 + (v & 0x0F)); }
 uint8_t binToBcd(uint8_t v) { return static_cast<uint8_t>(((v / 10) << 4) | (v % 10)); }
 
-// Como la libreria oficial (M5Unified, RX8130_Class::begin): INIEN siempre y CHGEN porque
-// la StamPLC lleva una celda de respaldo recargable a traves de 1 kOhm. Los demas bits no se
-// tocan. Se borra VBLF para que el chip lo vuelva a evaluar en este arranque.
+// Like the official library (M5Unified, RX8130_Class::begin): INIEN always and CHGEN because
+// the StamPLC has a rechargeable backup cell through 1 kOhm. The other bits are left
+// alone. VBLF is cleared so the chip evaluates it again at this start-up.
 void rtcInit() {
   uint8_t ctrl1 = 0;
   if (!i2cReadReg(RX8130_ADDR, RX8130_REG_CTRL1, ctrl1)) {
@@ -459,7 +459,7 @@ void rtcInit() {
 
   uint8_t flag = 0;
   if (i2cReadReg(RX8130_ADDR, RX8130_REG_FLAG, flag) && (flag & RX8130_FLAG_VBLF)) {
-    // Escribir 0 borra el flag; escribir 1 en los demas no tiene efecto
+    // Writing 0 clears the flag; writing 1 in the others has no effect
     i2cWriteReg(RX8130_ADDR, RX8130_REG_FLAG, static_cast<uint8_t>(flag & ~RX8130_FLAG_VBLF));
   }
 }
@@ -483,7 +483,7 @@ void readRtc() {
 
   const uint8_t minute = bcdToBin(b[1] & 0x7F);
   const uint8_t hour   = bcdToBin(b[2] & 0x3F);
-  const uint8_t wbits  = b[3] & 0x7F;           // un bit por dia: bit 0 = domingo
+  const uint8_t wbits  = b[3] & 0x7F;           // one bit per day: bit 0 = Sunday
   const uint8_t day    = bcdToBin(b[4] & 0x3F);
   const uint8_t month  = bcdToBin(b[5] & 0x1F);
 
@@ -492,12 +492,12 @@ void readRtc() {
   g_rtc_ok = valid;
   if (!valid) return;
 
-  const int wday0 = __builtin_ctz(wbits);       // 0 = domingo ... 6 = sabado
+  const int wday0 = __builtin_ctz(wbits);       // 0 = Sunday ... 6 = Saturday
   g_rtc_hhmm = static_cast<uint16_t>(hour * 100 + minute);
   g_rtc_wday = static_cast<uint16_t>(wday0 == 0 ? 7 : wday0);
 }
 
-// Dias desde 1970-01-01 -> anio/mes/dia (algoritmo civil_from_days de H. Hinnant)
+// Days since 1970-01-01 -> year/month/day (civil_from_days algorithm by H. Hinnant)
 void civilFromDays(int32_t z, int32_t &y, uint32_t &m, uint32_t &d) {
   z += 719468;
   const int32_t era = (z >= 0 ? z : z - 146096) / 146097;
@@ -511,7 +511,7 @@ void civilFromDays(int32_t z, int32_t &y, uint32_t &m, uint32_t &d) {
   if (m <= 2) y += 1;
 }
 
-// Graba fecha y hora local en el RTC y borra VLF. wday0: 0 = domingo ... 6 = sabado.
+// Writes local date and time to the RTC and clears VLF. wday0: 0 = Sunday ... 6 = Saturday.
 bool rtcWrite(int32_t year, uint32_t month, uint32_t day, uint8_t wday0,
               uint32_t hour, uint32_t minute, uint32_t second) {
   if (year < 2000 || year > 2099) {
@@ -538,8 +538,8 @@ bool rtcWrite(int32_t year, uint32_t month, uint32_t day, uint8_t wday0,
   return true;
 }
 
-// %QW0 (alta) + %QW1 (baja) = segundos desde 2000-01-01 00:00:00 en hora local.
-// Al recibir un valor distinto de 0 se graba el RTC y los dos registros vuelven a 0.
+// %QW0 (high) + %QW1 (low) = seconds since 2000-01-01 00:00:00 in local time.
+// When a value other than 0 arrives the RTC is written and both registers go back to 0.
 void applyRtcSet() {
   IEC_UINT *const high = outputWord(0);
   IEC_UINT *const low = outputWord(1);
@@ -551,28 +551,28 @@ void applyRtcSet() {
   const uint32_t rem  = value % 86400UL;
   int32_t year = 0;
   uint32_t month = 0, day = 0;
-  civilFromDays(static_cast<int32_t>(days) + 10957, year, month, day);  // 10957 dias de 1970 a 2000
-  const uint8_t wday0 = static_cast<uint8_t>((6 + days) % 7);           // 2000-01-01 fue sabado
+  civilFromDays(static_cast<int32_t>(days) + 10957, year, month, day);  // 10957 days from 1970 to 2000
+  const uint8_t wday0 = static_cast<uint8_t>((6 + days) % 7);           // 2000-01-01 was a Saturday
 
   rtcWrite(year, month, day, wday0, rem / 3600, (rem % 3600) / 60, rem % 60);
 
   *high = 0;
   *low = 0;
-  g_sensors_read_once = false;  // releer el RTC en el siguiente ciclo
+  g_sensors_read_once = false;  // read the RTC again on the next scan
 }
 
-// --- Hora por NTP, grabada en el RTC en hora local (STAMPLC_TZ) ---
-// Servidores, en este orden y en las dos redes: la puerta de enlace (el router; muchos
-// dan hora y no hace falta DNS), STAMPLC_NTP_SERVER1 y STAMPLC_NTP_SERVER2. Se pide al
-// conectar y despues cada hora con el cliente SNTP del ESP32; el aviso llega desde la tarea
-// de red y la grabacion por I2C se hace aqui, en la tarea del PLC.
-constexpr uint32_t NTP_VALID_MS = 3UL * 3600UL * 1000UL;  // %IX1.5: sincronizada hace < 3 h
+// --- Time over NTP, written to the RTC in local time (STAMPLC_TZ) ---
+// Servers, in this order and on both networks: the gateway (the router; many serve the
+// time and no DNS is needed), STAMPLC_NTP_SERVER1 and STAMPLC_NTP_SERVER2. Asked when
+// connecting and then every hour with the ESP32 SNTP client; the notice comes from the
+// network task and the I2C write is done here, in the PLC task.
+constexpr uint32_t NTP_VALID_MS = 3UL * 3600UL * 1000UL;  // %IX1.5: synchronised less than 3 h ago
 volatile bool g_ntp_new = false;
 bool g_ntp_started = false;
 bool g_ntp_ever = false;
 uint32_t g_ntp_last_ms = 0;
 bool g_ntp_synced = false;  // %IX1.5
-char g_ntp_gw[16] = "";     // puerta de enlace como texto: el SNTP guarda el puntero
+char g_ntp_gw[16] = "";     // gateway as text: SNTP keeps the pointer
 
 void ntpOnSync(struct timeval *) { g_ntp_new = true; }
 
@@ -607,24 +607,24 @@ void ntpUpdate(uint32_t now) {
   g_ntp_synced = g_ntp_ever && (now - g_ntp_last_ms) < NTP_VALID_MS;
 }
 
-// --- Sonda DS18B20 (1-Wire) en el PORT.C: temperatura (0,1 C) y sonda OK ---
-// Solo si el pin mapping tiene la fila 26 o la 36; si no, G5 no se toca. G4 solo se activa
-// si STAMPLC_1WIRE_PWR_PIN lo pide. La busca y la lee una tarea propia en el nucleo 0: el
-// 1-Wire es lento (buscarla con la libreria lleva 150 ms de esperas si no esta; cada lectura,
-// unos 10 ms) y no debe alargar el ciclo del PLC, que solo copia el ultimo valor. Se pide la
-// conversion y se lee en la vuelta siguiente (12 bits = 750 ms).
+// --- DS18B20 probe (1-Wire) on PORT.C: temperature (0.1 C) and probe OK ---
+// Only if the pin mapping has row 26 or 36; otherwise G5 is not touched. G4 is only driven
+// if STAMPLC_1WIRE_PWR_PIN asks for it. A task of its own on core 0 finds and reads it: the
+// 1-Wire is slow (finding it with the library takes 150 ms of waits if absent; each reading,
+// about 10 ms) and must not lengthen the PLC scan, which only copies the last value. The
+// conversion is requested and read on the next round (12 bits = 750 ms).
 constexpr uint32_t DS_PERIOD_MS = 1000;
-constexpr uint32_t DS_RETRY_MS  = 5000;  // sin sonda: volver a buscarla
+constexpr uint32_t DS_RETRY_MS  = 5000;  // no probe: look for it again
 OneWire g_ow;
 DallasTemperature g_ds(&g_ow);
-// Si es false, el compilador descarta el codigo de la sonda
+// When false, the compiler drops the probe code
 constexpr bool g_ds_enabled = ROW_DS_OK >= 0 || ROW_DS_TEMP >= 0;
 volatile bool g_ds_present = false;
 volatile bool g_ds_ok = false;          // %IX1.6
-volatile int16_t g_ds_temp_dc = 0;      // %IW6: ultima lectura buena
-DeviceAddress g_ds_addr;                // la de la sonda encontrada (solo la usa dsTask)
+volatile int16_t g_ds_temp_dc = 0;      // %IW6: last good reading
+DeviceAddress g_ds_addr;                // the one of the probe found (used only by dsTask)
 
-// Busca la sonda: primero un reset del bus (1 ms) dice si hay algo; solo entonces la libreria
+// Looks for the probe: first a bus reset (1 ms) tells whether something is there; only then the library
 static bool dsFind() {
   if (!g_ow.reset()) return false;
   g_ds.begin();
@@ -644,13 +644,13 @@ void dsTask(void *) {
         continue;
       }
       g_ds_present = true;
-      vTaskDelay(pdMS_TO_TICKS(DS_PERIOD_MS));  // primera conversion
+      vTaskDelay(pdMS_TO_TICKS(DS_PERIOD_MS));  // first conversion
       continue;
     }
-    const float t = g_ds.getTempC(g_ds_addr);  // directa a su direccion, sin buscar
+    const float t = g_ds.getTempC(g_ds_addr);  // straight to its address, no search
     if (t == DEVICE_DISCONNECTED_C) {
       g_ds_ok = false;
-      g_ds_present = false;  // buscarla de nuevo dentro de 5 s
+      g_ds_present = false;  // look for it again within 5 s
       vTaskDelay(pdMS_TO_TICKS(DS_RETRY_MS));
       continue;
     }
@@ -672,18 +672,18 @@ void ds18b20Init() {
   xTaskCreatePinnedToCore(dsTask, "stamplc_ds", 4096, nullptr, 1, nullptr, 0);
 }
 
-// --- Selector de pantalla: %QW2 (registro de retencion 2) elige la linea de abajo ---
-// 0 = automatico (rota por lo conectado), 1 = placa, 2 = DS18B20, 3 = ToF, 4 = ENV-III.
-// En STOP el runtime pone las salidas a 0, asi que la pantalla pasa a automatico.
+// --- Display selector: %QW2 (holding register 2) chooses the bottom line ---
+// 0 = automatic (rotates through what is connected), 1 = board, 2 = DS18B20, 3 = ToF, 4 = ENV-III.
+// In STOP the runtime sets the outputs to 0, so the display goes back to automatic.
 enum : uint8_t { PAGE_AUTO = 0, PAGE_BOARD = 1, PAGE_DS = 2, PAGE_TOF = 3, PAGE_ENV = 4 };
 constexpr uint32_t PAGE_ROTATE_MS = 4000;
 volatile uint8_t g_disp_sel = PAGE_AUTO;
 
-// --- PORT.A: bus I2C propio (Wire1, SDA G2 amarillo, SCL G1 blanco), separado del interno ---
+// --- PORT.A: own I2C bus (Wire1, SDA G2 yellow, SCL G1 white), separate from the internal one ---
 #if defined(STAMPLC_PORTA)
 constexpr int PORTA_SDA = 2;
 constexpr int PORTA_SCL = 1;
-constexpr uint32_t PORTA_SCAN_MS = 5000;   // buscar cada sensor que falte cada 5 s
+constexpr uint32_t PORTA_SCAN_MS = 5000;   // look for each missing sensor every 5 s
 
 bool portaProbe(uint8_t addr) {
   Wire1.beginTransmission(addr);
@@ -693,13 +693,13 @@ bool portaProbe(uint8_t addr) {
 
 #if defined(STAMPLC_TOF)
 constexpr uint8_t TOF_ADDR = 0x29;
-constexpr uint32_t TOF_STALE_MS = 1000;    // sin medidas nuevas en 1 s -> se da por perdido
-constexpr uint16_t TOF_NO_TARGET = 8190;   // 8190/8191: sin objeto o fuera de rango
+constexpr uint32_t TOF_STALE_MS = 1000;    // no new measure in 1 s -> taken as lost
+constexpr uint16_t TOF_NO_TARGET = 8190;   // 8190/8191: no object or out of range
 
 VL53L0X g_tof;
-volatile bool g_tof_present = false;  // sensor detectado e iniciado
-volatile bool g_tof_ok = false;       // %IX1.7: presente y con medida valida
-volatile int16_t g_tof_mm = -1;       // %IW7: distancia en mm, -1 sin medida
+volatile bool g_tof_present = false;  // sensor found and started
+volatile bool g_tof_ok = false;       // %IX1.7: present and with a valid measure
+volatile int16_t g_tof_mm = -1;       // %IW7: distance in mm, -1 without measure
 
 void tofLost() {
   g_tof_present = false;
@@ -707,8 +707,8 @@ void tofLost() {
   g_tof_mm = -1;
 }
 
-// En marcha, el sensor mide solo (~33 ms por medida) y aqui solo se lee el ultimo resultado
-// cuando esta listo, sin esperar.
+// When running, the sensor measures by itself (~33 ms per measure) and here only the last result
+// is read when it is ready, without waiting.
 void tofPoll() {
   static uint32_t last_scan = 0;
   static uint32_t last_data = 0;
@@ -731,11 +731,11 @@ void tofPoll() {
     return;
   }
   const uint8_t ready = g_tof.readReg(VL53L0X::RESULT_INTERRUPT_STATUS) & 0x07;
-  if (g_tof.last_status != 0) {         // el sensor no responde
+  if (g_tof.last_status != 0) {         // the sensor does not answer
     if (++errors >= 3) tofLost();
   } else if (ready) {
     errors = 0;
-    const uint16_t mm = g_tof.readRangeContinuousMillimeters();  // dato listo: no espera
+    const uint16_t mm = g_tof.readRangeContinuousMillimeters();  // data ready: no wait
     if (g_tof.timeoutOccurred() || g_tof.last_status != 0) {
       if (++errors >= 3) tofLost();
     } else {
@@ -745,27 +745,27 @@ void tofPoll() {
       g_tof_ok = valid;
     }
   } else if (now - last_data > TOF_STALE_MS) {
-    tofLost();                           // reiniciarlo en la proxima busqueda
+    tofLost();                           // restart it on the next search
   }
 }
 #endif
 
 #if defined(STAMPLC_ENV3)
-// --- Unit ENV-III: SHT30 (temperatura y humedad) y QMP6988 (presion) ---
-// Sin libreria: la de M5Stack espera 250 ms en cada lectura y arrastra otras cuatro. Aqui se
-// pide la medida, se vuelve a la tarea y se lee en una vuelta posterior.
+// --- Unit ENV-III: SHT30 (temperature and humidity) and QMP6988 (pressure) ---
+// No library: M5Stack's waits 250 ms on every reading and pulls in four more. Here the
+// measure is requested, the task goes on and it is read on a later round.
 constexpr uint8_t SHT30_ADDR = 0x44;
 constexpr uint8_t QMP6988_ADDR = 0x70;
 constexpr uint8_t QMP6988_CHIP_ID = 0x5C;
-constexpr uint32_t ENV_PERIOD_MS = 1000;   // una lectura por segundo
-constexpr uint32_t ENV_RETRY_MS = 200;     // tras un fallo, repetir antes
-constexpr uint32_t ENV_MEASURE_MS = 20;    // el SHT30 tarda como mucho unos 15 ms
-constexpr uint8_t ENV_MAX_ERRORS = 3;      // fallos seguidos -> se da por desconectado
+constexpr uint32_t ENV_PERIOD_MS = 1000;   // one reading per second
+constexpr uint32_t ENV_RETRY_MS = 200;     // after a failure, retry sooner
+constexpr uint32_t ENV_MEASURE_MS = 20;    // the SHT30 takes at most about 15 ms
+constexpr uint8_t ENV_MAX_ERRORS = 3;      // failures in a row -> taken as disconnected
 
-volatile bool g_env_ok = false;        // %IX2.0: responden los dos chips, con lecturas validas
-volatile int16_t g_env_temp_dc = 0;    // %IW8: 0,1 C   (se conserva la ultima lectura buena)
-volatile uint16_t g_env_hum_dp = 0;    // %IW9: 0,1 %
-volatile uint16_t g_env_pres_dh = 0;   // %IW10: 0,1 hPa, presion absoluta
+volatile bool g_env_ok = false;        // %IX2.0: both chips answer, with valid readings
+volatile int16_t g_env_temp_dc = 0;    // %IW8: 0.1 C   (the last good reading is kept)
+volatile uint16_t g_env_hum_dp = 0;    // %IW9: 0.1 %
+volatile uint16_t g_env_pres_dh = 0;   // %IW10: 0.1 hPa, absolute pressure
 
 bool portaWrite(uint8_t addr, uint8_t first, uint8_t second) {
   Wire1.beginTransmission(addr);
@@ -787,7 +787,7 @@ bool portaReadRegs(uint8_t addr, uint8_t reg, uint8_t *buf, uint8_t len) {
   return portaReceive(addr, buf, len);
 }
 
-// CRC-8 de Sensirion (polinomio 0x31, inicio 0xFF) de los dos bytes de un dato
+// Sensirion CRC-8 (polynomial 0x31, start 0xFF) of the two bytes of a value
 bool sht30CrcOk(const uint8_t *data) {
   uint8_t crc = 0xFF;
   for (int i = 0; i < 2; ++i) {
@@ -805,13 +805,13 @@ bool sht30Read(int16_t &temp_dc, uint16_t &hum_dp) {
   if (!sht30CrcOk(&raw[0]) || !sht30CrcOk(&raw[3])) return false;
   const uint32_t t = (static_cast<uint32_t>(raw[0]) << 8) | raw[1];
   const uint32_t h = (static_cast<uint32_t>(raw[3]) << 8) | raw[4];
-  // T = -45 + 175 * t / 65535;  HR = 100 * h / 65535 (redondeados a decimas)
+  // T = -45 + 175 * t / 65535;  RH = 100 * h / 65535 (rounded to tenths)
   temp_dc = static_cast<int16_t>(static_cast<int32_t>((1750UL * t + 32767UL) / 65535UL) - 450);
   hum_dp = static_cast<uint16_t>((1000UL * h + 32767UL) / 65535UL);
   return true;
 }
 
-// Compensacion del QMP6988, adaptada de M5Unit-ENV (https://github.com/m5stack/M5Unit-ENV):
+// QMP6988 compensation, adapted from M5Unit-ENV (https://github.com/m5stack/M5Unit-ENV):
 //   MIT License. Copyright (c) 2021 M5Stack; Copyright (c) 2024 M5Stack Technology CO LTD
 //   Permission is hereby granted, free of charge, to any person obtaining a copy of this
 //   software and associated documentation files (the "Software"), to deal in the Software
@@ -834,7 +834,7 @@ int64_t qmpSigned16(const uint8_t *p) {
   return static_cast<int16_t>((static_cast<uint16_t>(p[0]) << 8) | p[1]);
 }
 
-// Entero de 20 bits con signo: dos bytes y 4 bits sueltos
+// Signed 20-bit integer: two bytes and 4 loose bits
 int64_t qmpSigned20(const uint8_t *p, uint8_t low4) {
   const int32_t v = (static_cast<int32_t>(p[0]) << 12) | (static_cast<int32_t>(p[1]) << 4) | low4;
   return (v & 0x80000) ? v - 0x100000 : v;
@@ -855,13 +855,13 @@ void qmp6988Calibration(const uint8_t *r, Qmp6988Cal &c) {
   c.a2 = 16889LL * qmpSigned16(&r[22]) - 87619360LL;
 }
 
-// Presion en 1/16 Pa a partir de los valores en bruto (ya restado 2^23)
+// Pressure in 1/16 Pa from the raw values (2^23 already subtracted)
 int32_t qmp6988Pressure16(const Qmp6988Cal &c, int64_t dp, int64_t dt) {
   int64_t w1 = c.a1 * dt;
   int64_t w2 = (c.a2 * dt) >> 14;
   w2 = (w2 * dt) >> 10;
   w2 = ((w1 + w2) / 32767) >> 19;
-  const int64_t tx = static_cast<int16_t>((c.a0 + w2) >> 4);  // temperatura en 1/256 C
+  const int64_t tx = static_cast<int16_t>((c.a0 + w2) >> 4);  // temperature in 1/256 C
 
   w1 = c.bt1 * tx + ((c.bp1 * dp) >> 5);
   int64_t w3 = (((c.bt2 * tx) >> 1) * tx) >> 8;
@@ -878,29 +878,29 @@ int32_t qmp6988Pressure16(const Qmp6988Cal &c, int64_t dp, int64_t dt) {
 bool qmp6988Begin() {
   uint8_t id = 0;
   if (!portaReadRegs(QMP6988_ADDR, 0xD1, &id, 1) || id != QMP6988_CHIP_ID) return false;
-  portaWrite(QMP6988_ADDR, 0xE0, 0xE6);     // reinicio: puede no contestar, es normal
+  portaWrite(QMP6988_ADDR, 0xE0, 0xE6);     // reset: it may not answer, that is normal
   vTaskDelay(pdMS_TO_TICKS(20));
   uint8_t raw[25];
   if (!portaReadRegs(QMP6988_ADDR, 0xD1, &id, 1) || id != QMP6988_CHIP_ID) return false;
   if (!portaReadRegs(QMP6988_ADDR, 0xA0, raw, sizeof(raw))) return false;
   qmp6988Calibration(raw, g_qmp_cal);
-  return portaWrite(QMP6988_ADDR, 0xF1, 0x02) &&  // filtro IIR, coeficiente 4
-         portaWrite(QMP6988_ADDR, 0xF5, 0xA0) &&  // una medida por segundo
-         portaWrite(QMP6988_ADDR, 0xF4, 0x33);    // T x1, P x8, medida continua
+  return portaWrite(QMP6988_ADDR, 0xF1, 0x02) &&  // IIR filter, coefficient 4
+         portaWrite(QMP6988_ADDR, 0xF5, 0xA0) &&  // one measure per second
+         portaWrite(QMP6988_ADDR, 0xF4, 0x33);    // T x1, P x8, continuous measure
 }
 
 bool qmp6988Read(uint16_t &pres_dh) {
   uint8_t ctrl = 0;
   uint8_t raw[6];
-  // Si ya no esta en medida continua, se ha reiniciado (desconexion breve): hay que iniciarlo
+  // If it is no longer in continuous measure, it has restarted (short disconnection): start it
   if (!portaReadRegs(QMP6988_ADDR, 0xF4, &ctrl, 1) || (ctrl & 0x03) != 0x03) return false;
   if (!portaReadRegs(QMP6988_ADDR, 0xF7, raw, sizeof(raw))) return false;
   const int32_t p = (static_cast<int32_t>(raw[0]) << 16) | (static_cast<int32_t>(raw[1]) << 8) | raw[2];
   const int32_t t = (static_cast<int32_t>(raw[3]) << 16) | (static_cast<int32_t>(raw[4]) << 8) | raw[5];
   if (p == 0 || t == 0) return false;
   const int32_t p16 = qmp6988Pressure16(g_qmp_cal, p - 8388608, t - 8388608);
-  if (p16 < 30000 * 16 || p16 > 110000 * 16) return false;  // fuera de 300-1100 hPa
-  pres_dh = static_cast<uint16_t>((p16 + 80) / 160);         // 1/16 Pa -> 0,1 hPa
+  if (p16 < 30000 * 16 || p16 > 110000 * 16) return false;  // outside 300-1100 hPa
+  pres_dh = static_cast<uint16_t>((p16 + 80) / 160);         // 1/16 Pa -> 0.1 hPa
   return true;
 }
 
@@ -909,21 +909,21 @@ void envPoll() {
   static bool scanned = false;
   static bool measuring = false;
   static uint8_t errors = 0;
-  static uint32_t last_ms = 0;               // ultima busqueda o inicio de medida
-  static uint32_t wait_ms = 0;               // espera hasta la siguiente medida
+  static uint32_t last_ms = 0;               // last search or start of measure
+  static uint32_t wait_ms = 0;               // wait until the next measure
   const uint32_t now = millis();
 
   if (!present) {
     if (scanned && now - last_ms < PORTA_SCAN_MS) return;
     scanned = true;
     last_ms = now;
-    // Los dos chips: solo el 0x44 seria otra Unit (ENV-II, ENV-IV...)
+    // Both chips: 0x44 alone would be another Unit (ENV-II, ENV-IV...)
     if (!portaProbe(SHT30_ADDR) || !qmp6988Begin()) return;
     present = true;
     measuring = false;
     errors = 0;
     last_ms = millis();
-    wait_ms = ENV_RETRY_MS;                  // tiempo para la primera medida de presion
+    wait_ms = ENV_RETRY_MS;                  // time for the first pressure measure
     return;
   }
 
@@ -932,7 +932,7 @@ void envPoll() {
     if (now - last_ms < wait_ms) return;
     last_ms = now;
     wait_ms = ENV_PERIOD_MS;
-    measuring = portaWrite(SHT30_ADDR, 0x24, 0x00);  // una medida, alta precision, sin retener el bus
+    measuring = portaWrite(SHT30_ADDR, 0x24, 0x00);  // one measure, high precision, without holding the bus
     failed = !measuring;
   } else {
     if (now - last_ms < ENV_MEASURE_MS) return;
@@ -953,7 +953,7 @@ void envPoll() {
   if (!failed) return;
   wait_ms = ENV_RETRY_MS;
   if (++errors >= ENV_MAX_ERRORS) {
-    present = false;                         // buscarla de nuevo dentro de 5 s
+    present = false;                         // look for it again within 5 s
     last_ms = now;
     g_env_ok = false;
   }
@@ -961,8 +961,8 @@ void envPoll() {
 #endif
 
 #if defined(STAMPLC_PORTA)
-// Tarea propia en el nucleo 0: la deteccion y el arranque de los sensores (cientos de ms en el
-// ToF) no tocan el ciclo del PLC.
+// Own task on core 0: detecting and starting the sensors (hundreds of ms for the
+// ToF) does not touch the PLC scan.
 void portaTask(void *) {
   Wire1.begin(PORTA_SDA, PORTA_SCL, 400000);
   for (;;) {
@@ -989,8 +989,8 @@ void readSensors() {
 
   uint16_t raw = 0;
   if (i2cReadWord(LM75_ADDR, LM75_REG_TEMP, raw)) {
-    const int16_t t11 = static_cast<int16_t>(raw) >> 5;     // pasos de 0,125 C
-    g_temp_dc = static_cast<int16_t>((t11 * 5) / 4);        // -> decimas de grado C
+    const int16_t t11 = static_cast<int16_t>(raw) >> 5;     // steps of 0.125 C
+    g_temp_dc = static_cast<int16_t>((t11 * 5) / 4);        // -> tenths of a degree C
   }
   if (i2cReadWord(INA226_ADDR, INA_REG_BUS, raw)) {
     g_vin_mv = static_cast<uint16_t>((static_cast<uint32_t>(raw) * 125U) / 100U);
@@ -1003,13 +1003,13 @@ void readSensors() {
   readRtc();
 }
 
-// --- Pantalla ST7789V2 1,14" 135x240 (M5GFX): pantalla de estado ---
-// SPI: SCK G7, MOSI G8, DC G6, CS G12, RST G3 (compartido con los expansores).
-// La microSD comparte el bus SPI (CS G10). Retroiluminacion: P7 del PI4IOE5V6408, activa en bajo.
+// --- ST7789V2 1.14" 135x240 display (M5GFX): status screen ---
+// SPI: SCK G7, MOSI G8, DC G6, CS G12, RST G3 (shared with the expanders).
+// The microSD shares the SPI bus (CS G10). Backlight: P7 of the PI4IOE5V6408, active low.
 constexpr uint8_t BACKLIGHT_MASK      = 0x80;  // P7
 constexpr int     SD_CS_PIN           = 10;
 constexpr uint32_t DISPLAY_PERIOD_MS  = 500;
-constexpr uint32_t DISPLAY_POLL_MS    = 50;   // mirar cambios de IN/OUT
+constexpr uint32_t DISPLAY_POLL_MS    = 50;   // check IN/OUT changes
 
 constexpr uint16_t COL_BLACK  = 0x0000;
 constexpr uint16_t COL_WHITE  = 0xFFFF;
@@ -1019,8 +1019,8 @@ constexpr uint16_t COL_GREEN  = 0x07E0;
 constexpr uint16_t COL_RED    = 0xF800;
 constexpr uint16_t COL_ORANGE = 0xFD20;
 
-volatile uint8_t g_in_bits = 0;  // IN1..IN8 (bit 0 = IN1), para la pantalla
-volatile uint8_t g_btn_bits = 0;  // botones A, B, C (bit 0 = A), para la pagina web
+volatile uint8_t g_in_bits = 0;  // IN1..IN8 (bit 0 = IN1), for the display
+volatile uint8_t g_btn_bits = 0;  // buttons A, B, C (bit 0 = A), for the web page
 
 class StamPlcDisplay : public lgfx::LGFX_Device {
   lgfx::Panel_ST7789 _panel;
@@ -1046,7 +1046,7 @@ class StamPlcDisplay : public lgfx::LGFX_Device {
     {
       auto cfg = _panel.config();
       cfg.pin_cs          = 12;
-      cfg.pin_rst         = -1;  // G3 lo reinicia el HAL (compartido con los expansores)
+      cfg.pin_rst         = -1;  // G3 is reset by the HAL (shared with the expanders)
       cfg.pin_busy        = -1;
       cfg.panel_width     = 135;
       cfg.panel_height    = 240;
@@ -1077,7 +1077,7 @@ void drawStatus(LovyanGFX &g) {
   g.setFont(&lgfx::fonts::Font2);
   g.setTextSize(1);
 
-  // Cabecera: nombre, hora del RTC y estado del Wi-Fi
+  // Header: name, RTC time and Wi-Fi state
   g.fillRect(0, 0, w, 20, COL_HEADER);
   g.setTextColor(COL_WHITE, COL_HEADER);
   g.setTextDatum(lgfx::textdatum_t::middle_left);
@@ -1104,7 +1104,7 @@ void drawStatus(LovyanGFX &g) {
   const bool connected = eth ? (eth_cable && eth_ip != 0) : WiFi.status() == WL_CONNECTED;
   const bool wifi_off  = eth ? !eth_cable : WiFi.getMode() == WIFI_MODE_NULL;
 #if defined(STAMPLC_WEB_WIFI) && defined(STAMPLC_OTA)
-  const bool ap        = !eth && g_ap_active;  // Wi-Fi propio encendido
+  const bool ap        = !eth && g_ap_active;  // own Wi-Fi on
 #else
   const bool ap        = false;
 #endif
@@ -1121,13 +1121,13 @@ void drawStatus(LovyanGFX &g) {
   if (connected) {
     const IPAddress shown = eth ? IPAddress(eth_ip) : WiFi.localIP();
     g.drawString(shown.toString().c_str(), 4, 31);
-  } else if (ap) {  // sin red pero con Wi-Fi propio: su direccion
+  } else if (ap) {  // no network but own Wi-Fi on: its address
     g.drawString(WiFi.softAPIP().toString().c_str(), 4, 31);
   } else {
     g.drawString(wifi_off ? no_net : "Connecting...", 4, 31);
   }
 
-  // Estado del PLC a la derecha de la IP: RUN (verde), STOP (rojo) u OTA nn% (naranja)
+  // PLC state right of the IP: RUN (green), STOP (red) or OTA nn% (orange)
   g.setTextDatum(lgfx::textdatum_t::middle_right);
 #if defined(STAMPLC_OTA)
   const int ota_pct = g_ota_pct;
@@ -1146,7 +1146,7 @@ void drawStatus(LovyanGFX &g) {
   }
   g.setTextDatum(lgfx::textdatum_t::middle_left);
 
-  // Entradas (verde) y reles (rojo)
+  // Inputs (green) and relays (red)
   const uint8_t in_bits  = g_in_bits;
   const uint8_t out_bits = g_out_p0_cache;
   g.setTextColor(COL_GREY);
@@ -1176,7 +1176,7 @@ void drawStatus(LovyanGFX &g) {
     g.drawNumber(i + 1, cx, 86);
   }
 
-  // Linea de abajo: la elige %QW2 (0 = automatico, rota por lo conectado)
+  // Bottom line: chosen by %QW2 (0 = automatic, rotates through what is connected)
   const bool ds_on = g_ds_enabled && g_ds_present;
 #if defined(STAMPLC_TOF)
   const bool tof_on = g_tof_present;
@@ -1196,7 +1196,7 @@ void drawStatus(LovyanGFX &g) {
     const uint32_t now = millis();
     if (now - auto_ms >= PAGE_ROTATE_MS) {
       auto_ms = now;
-      for (int i = 0; i < 4; ++i) {  // siguiente pagina con algo conectado
+      for (int i = 0; i < 4; ++i) {  // next page with something connected
         auto_page = auto_page >= PAGE_ENV ? PAGE_BOARD : auto_page + 1;
         if (auto_page == PAGE_BOARD || (auto_page == PAGE_DS && ds_on) ||
             (auto_page == PAGE_TOF && tof_on) || (auto_page == PAGE_ENV && env_on)) break;
@@ -1244,7 +1244,7 @@ void drawStatus(LovyanGFX &g) {
       g.drawString("Ambient", 4, 118);
       g.drawString("not connected", 100, 118);
     } else {
-      // Temperatura, humedad y presion
+      // Temperature, humidity and pressure
       const int t = g_env_temp_dc;
       const int ta = t < 0 ? -t : t;
       snprintf(buf, sizeof(buf), "%s%d.%d", t < 0 ? "-" : "", ta / 10, ta % 10);
@@ -1263,13 +1263,13 @@ void drawStatus(LovyanGFX &g) {
     g.drawString("not enabled", 100, 118);
 #endif
   } else {
-    // Placa: temperatura, tension de alimentacion, corriente del conector IO
+    // Board: temperature, supply voltage, IO connector current
     const int t = g_temp_dc;
     const int ta = t < 0 ? -t : t;
     snprintf(buf, sizeof(buf), "%s%d.%d", t < 0 ? "-" : "", ta / 10, ta % 10);
     const int tw = g.textWidth(buf);
     g.drawString(buf, 4, 118);
-    g.drawCircle(4 + tw + 4, 113, 2, COL_WHITE);  // signo de grado
+    g.drawCircle(4 + tw + 4, 113, 2, COL_WHITE);  // degree sign
     g.drawString("C", 4 + tw + 8, 118);
 
     snprintf(buf, sizeof(buf), "%u.%u V", g_vin_mv / 1000, (g_vin_mv % 1000) / 100);
@@ -1281,8 +1281,8 @@ void drawStatus(LovyanGFX &g) {
 }
 
 
-// Espera hasta el siguiente dibujo: DISPLAY_PERIOD_MS, o antes si cambia una entrada o un rele
-// desde los valores que se iban a dibujar. Solo lee dos variables.
+// Waits until the next drawing: DISPLAY_PERIOD_MS, or sooner if an input or a relay changes
+// from the values about to be drawn. Reads only two variables.
 static void displayWaitChange(uint8_t in0, uint8_t out0) {
   for (uint32_t t = 0; t < DISPLAY_PERIOD_MS; t += DISPLAY_POLL_MS) {
     vTaskDelay(pdMS_TO_TICKS(DISPLAY_POLL_MS));
@@ -1292,14 +1292,14 @@ static void displayWaitChange(uint8_t in0, uint8_t out0) {
 
 void displayTask(void *) {
   for (;;) {
-    if (g_display_off) {  // pantalla apagada: no se dibuja
+    if (g_display_off) {  // display off: nothing is drawn
       vTaskDelay(pdMS_TO_TICKS(DISPLAY_PERIOD_MS));
       continue;
     }
-    // Esta tarea (nucleo 0) dibuja y envia la imagen: redibuja en cuanto cambia una entrada
-    // o un rele sin tocar el ciclo del PLC. El SPI lo comparte con el W5500 (lo reparte el
-    // propio bus SPI de Arduino).
-    const uint8_t in0 = g_in_bits, out0 = g_out_p0_cache;  // antes de dibujar
+    // This task (core 0) draws and sends the image: it redraws as soon as an input or a relay
+    // changes without touching the PLC scan. It shares the SPI with the W5500 (the Arduino
+    // SPI bus itself shares it out).
+    const uint8_t in0 = g_in_bits, out0 = g_out_p0_cache;  // before drawing
     if (g_canvas != nullptr) {
       drawStatus(*g_canvas);
       g_canvas->pushSprite(0, 0);
@@ -1311,10 +1311,10 @@ void displayTask(void *) {
 }
 
 
-// Se llama desde hardwareInit(), despues del reset de G3 (que reinicia tambien la pantalla).
+// Called from hardwareInit(), after the G3 reset (which also resets the display).
 void displayInit() {
   pinMode(SD_CS_PIN, OUTPUT);
-  digitalWrite(SD_CS_PIN, HIGH);  // microSD desactivada: comparte el bus SPI
+  digitalWrite(SD_CS_PIN, HIGH);  // microSD disabled: it shares the SPI bus
 
   g_display_ok = g_display.init();
   if (!g_display_ok) {
@@ -1330,26 +1330,26 @@ void displayInit() {
   g_canvas->setColorDepth(16);
   if (g_canvas->createSprite(g_display.width(), g_display.height()) == nullptr) {
     delete g_canvas;
-    g_canvas = nullptr;  // sin memoria para el buffer: se dibuja directo (con parpadeo)
+    g_canvas = nullptr;  // no memory for the buffer: draw directly (with flicker)
     Serial.println("[HAL:StamPLC] Display without buffer");
   }
 }
 
-// Se llama al final de hardwareInit(), con la retroiluminacion ya encendida.
+// Called at the end of hardwareInit(), with the backlight already on.
 void displayStartTask() {
   if (!g_display_ok) return;
-  // Nucleo 0, prioridad baja: no interfiere con el ciclo del PLC (nucleo 1)
+  // Core 0, low priority: does not interfere with the PLC scan (core 1)
   xTaskCreatePinnedToCore(displayTask, "stamplc_lcd", 6144, nullptr, 1, nullptr, 0);
 }
 
 #if defined(STAMPLC_OTA)
-// Ganchos del servidor OTA hacia la placa y el runtime
+// Hooks from the OTA server to the board and the runtime
 static void otaRandom(uint8_t *buf, size_t n) { esp_fill_random(buf, n); }
 static bool otaPlcStopped() { return runtime_get_plc_state() == PLC_STATE_STOPPED; }
 static void otaRestart() { ESP.restart(); }
 
-// --- Criptografia de la OTA: SHA-256, HMAC-SHA256 y PBKDF2 (FIPS 180-4, RFC 2104, RFC 8018).
-// Propia y sin dependencias, porque la interfaz de mbedTLS cambia entre versiones del nucleo.
+// --- OTA cryptography: SHA-256, HMAC-SHA256 and PBKDF2 (FIPS 180-4, RFC 2104, RFC 8018).
+// Our own and with no dependencies, because the mbedTLS interface changes between core versions.
 struct OtaSha256 {
   uint32_t h[8];
   uint8_t buf[64];
@@ -1399,7 +1399,7 @@ static void otaShaInit(OtaSha256 &s) {
 static void otaShaAdd(OtaSha256 &s, const uint8_t *p, size_t n) {
   s.len += n;
   while (n) {
-    if (s.used == 0 && n >= 64) {  // bloques enteros sin copiar
+    if (s.used == 0 && n >= 64) {  // whole blocks without copying
       otaShaBlock(s, p);
       p += 64; n -= 64;
       continue;
@@ -1426,7 +1426,7 @@ static void otaShaEnd(OtaSha256 &s, uint8_t out[32]) {
   }
 }
 
-// HMAC-SHA256 con la clave ya preparada (estados interno y externo), para no repetir el trabajo
+// HMAC-SHA256 with the key already prepared (inner and outer states), to avoid repeating the work
 struct OtaHmacKey {
   OtaSha256 in, out;
 };
@@ -1445,7 +1445,7 @@ static void otaHmacKey(OtaHmacKey &k, const uint8_t *key, size_t n) {
   otaShaInit(k.out); otaShaAdd(k.out, pad, 64);
 }
 
-// HMAC de la concatenacion de hasta tres trozos
+// HMAC of the concatenation of up to three pieces
 static void otaHmac(const OtaHmacKey &k, const uint8_t *a, size_t an, const uint8_t *b, size_t bn,
                     const uint8_t *c, size_t cn, uint8_t out[32]) {
   OtaSha256 s = k.in;
@@ -1459,7 +1459,7 @@ static void otaHmac(const OtaHmacKey &k, const uint8_t *a, size_t an, const uint
   otaShaEnd(s, out);
 }
 
-// PBKDF2-HMAC-SHA256 con una salida de 32 bytes (un solo bloque)
+// PBKDF2-HMAC-SHA256 with a 32-byte output (a single block)
 static void otaPbkdf2(const char *pwd, const uint8_t *salt, size_t salt_n, uint32_t iters, uint8_t out[32]) {
   OtaHmacKey k;
   otaHmacKey(k, (const uint8_t *)pwd, strlen(pwd));
@@ -1473,32 +1473,32 @@ static void otaPbkdf2(const char *pwd, const uint8_t *salt, size_t salt_n, uint3
   }
 }
 
-// Comparacion en tiempo constante
+// Constant-time comparison
 static bool otaEqual(const uint8_t *a, const uint8_t *b, size_t n) {
   uint8_t d = 0;
   for (size_t i = 0; i < n; ++i) d |= a[i] ^ b[i];
   return d == 0;
 }
 
-// --- Servidor OTA (protocolo propio, TCP 3232). Lo abre el ordenador hacia el PLC, en el mismo
-// sentido que Modbus, asi funciona tambien en redes IoT que no dejan salir conexiones.
+// --- OTA server (own protocol, TCP 3232). The computer opens it towards the PLC, in the same
+// direction as Modbus, so it also works on IoT networks that do not let connections out.
 //
-//  PLC -> PC  hola:   "SOTA" | ver=1 | sal[16] | nonce[32]
-//  PC -> PLC  orden:  tamano u32 BE | sha256(firmware)[32] | cnonce[16]
-//                     | HMAC(K, "AUTH" | nonce | cnonce | tamano | sha256)[32]
-//  PLC -> PC  estado: 1 byte; si es 0, ademas HMAC(K, "DEV" | nonce | cnonce)[32]
-//  PC -> PLC  firmware cifrado: byte i XOR flujo, flujo = HMAC(Ke, n BE32) para n = 0, 1, ...
-//             con Ke = HMAC(K, "ENC" | nonce | cnonce)
-//  PLC -> PC  estado final: 1 byte; si es 0 se reinicia con el programa nuevo
+//  PLC -> PC  hello:  "SOTA" | ver=1 | salt[16] | nonce[32]
+//  PC -> PLC  order:  size u32 BE | sha256(firmware)[32] | cnonce[16]
+//                     | HMAC(K, "AUTH" | nonce | cnonce | size | sha256)[32]
+//  PLC -> PC  status: 1 byte; if 0, also HMAC(K, "DEV" | nonce | cnonce)[32]
+//  PC -> PLC  encrypted firmware: byte i XOR stream, stream = HMAC(Ke, n BE32) for n = 0, 1, ...
+//             with Ke = HMAC(K, "ENC" | nonce | cnonce)
+//  PLC -> PC  final status: 1 byte; if 0 it restarts with the new program
 //
-//  K = PBKDF2-HMAC-SHA256(contrasena del Wi-Fi, sal, 10000). La contrasena no viaja, cada
-//  sesion usa nonces nuevos (una respuesta capturada no vale para otra) y la firma va atada
-//  al sha256 del firmware, que el PLC comprueba al final antes de aceptarlo.
+//  K = PBKDF2-HMAC-SHA256(Wi-Fi password, salt, 10000). The password never travels, each
+//  session uses new nonces (a captured answer is useless for another one) and the signature is
+//  bound to the firmware sha256, which the PLC checks at the end before accepting it.
 constexpr uint16_t OTA_PORT        = 3232;
 constexpr uint32_t OTA_ITERATIONS  = 10000;
-constexpr uint32_t OTA_IO_TIMEOUT  = 10000;  // ms sin datos -> se aborta
-constexpr uint8_t  OTA_MAX_FAILS   = 3;      // contrasenas malas seguidas...
-constexpr uint32_t OTA_LOCKOUT_MS  = 60000;  // ...y queda bloqueada este tiempo
+constexpr uint32_t OTA_IO_TIMEOUT  = 10000;  // ms without data -> aborted
+constexpr uint8_t  OTA_MAX_FAILS   = 3;      // wrong passwords in a row...
+constexpr uint32_t OTA_LOCKOUT_MS  = 60000;  // ...and then it stays locked this long
 
 enum : uint8_t {
   OTA_OK = 0, OTA_ERR_AUTH = 1, OTA_ERR_LOCKED = 2, OTA_ERR_RUN = 3, OTA_ERR_SIZE = 4,
@@ -1507,18 +1507,18 @@ enum : uint8_t {
 
 static uint8_t g_ota_salt[16];
 static uint8_t g_ota_key[32];
-static volatile bool g_ota_key_ready = false;  // la calcula otaKeyTask al arrancar
+static volatile bool g_ota_key_ready = false;  // computed by otaKeyTask at start-up
 static uint8_t g_ota_fails = 0;
 
-// La clave K (PBKDF2, casi un segundo de calculo) se calcula al arrancar en una tarea del
-// nucleo 0, asi la primera peticion no tiene que esperarla entera
+// The key K (PBKDF2, almost a second of work) is computed at start-up in a core 0 task,
+// so the first request does not have to wait for all of it
 static void otaKeyTask(void *) {
   otaPbkdf2(STAMPLC_OTA_PWD, g_ota_salt, sizeof(g_ota_salt), OTA_ITERATIONS, g_ota_key);
   g_ota_key_ready = true;
   vTaskDelete(nullptr);
 }
 
-// Espera a la clave como mucho ms milisegundos (0 = no esperar)
+// Waits for the key at most ms milliseconds (0 = do not wait)
 static bool otaKeyWait(uint32_t ms) {
   const uint32_t t0 = millis();
   while (!g_ota_key_ready) {
@@ -1533,7 +1533,7 @@ static void otaPutBe32(uint8_t *p, uint32_t v) {
   p[0] = v >> 24; p[1] = v >> 16; p[2] = v >> 8; p[3] = v;
 }
 
-// Lee exactamente n bytes o falla si pasan OTA_IO_TIMEOUT ms sin recibir nada
+// Reads exactly n bytes or fails if OTA_IO_TIMEOUT ms pass without receiving anything
 template <class C> static bool otaRead(C &c, uint8_t *buf, size_t n) {
   uint32_t last = millis();
   size_t got = 0;
@@ -1552,7 +1552,7 @@ template <class C> static bool otaRead(C &c, uint8_t *buf, size_t n) {
 }
 
 template <class C> static void otaSession(C &c, const char *password) {
-  (void)password;  // la clave se calcula al arrancar con la misma contrasena
+  (void)password;  // the key is computed at start-up with the same password
   if (!otaKeyWait(5000)) return;
   OtaHmacKey key;
   otaHmacKey(key, g_ota_key, sizeof(g_ota_key));
@@ -1565,7 +1565,7 @@ template <class C> static void otaSession(C &c, const char *password) {
   otaRandom(nonce, 32);
   c.write(hello, sizeof(hello));
 
-  uint8_t req[84];  // tamano(4) | sha(32) | cnonce(16) | tag(32)
+  uint8_t req[84];  // size(4) | sha(32) | cnonce(16) | tag(32)
   if (!otaRead(c, req, sizeof(req))) return;
   const uint32_t size = (uint32_t)req[0] << 24 | (uint32_t)req[1] << 16 | (uint32_t)req[2] << 8 | req[3];
   const uint8_t *fw_sha = req + 4;
@@ -1584,7 +1584,7 @@ template <class C> static void otaSession(C &c, const char *password) {
   g_ota_locked_until = 0;
 
   uint8_t expect[32];
-  otaHmac(key, (const uint8_t *)"AUTH", 4, nn, 48, req, 36, expect);  // req[0..35] = tamano | sha
+  otaHmac(key, (const uint8_t *)"AUTH", 4, nn, 48, req, 36, expect);  // req[0..35] = size | sha
   if (!otaEqual(expect, tag, 32)) {
     if (++g_ota_fails >= OTA_MAX_FAILS) {
       g_ota_fails = 0;
@@ -1612,7 +1612,7 @@ template <class C> static void otaSession(C &c, const char *password) {
 
   OtaSha256 sha;
   otaShaInit(sha);
-  static uint8_t buf[1024];  // multiplo de 32: cada bloque de flujo cae entero en un trozo
+  static uint8_t buf[1024];  // multiple of 32: each stream block falls whole in one piece
   uint8_t stream[32];
   uint32_t done = 0, counter = 0;
   st = OTA_OK;
@@ -1637,7 +1637,7 @@ template <class C> static void otaSession(C &c, const char *password) {
     uint8_t got_sha[32];
     otaShaEnd(sha, got_sha);
     if (!otaEqual(got_sha, fw_sha, 32)) st = OTA_ERR_HASH;
-    else if (!Update.end(false)) st = OTA_ERR_FLASH;  // tambien valida la imagen
+    else if (!Update.end(false)) st = OTA_ERR_FLASH;  // also validates the image
   }
   if (st != OTA_OK) {
     Update.abort();
@@ -1645,14 +1645,14 @@ template <class C> static void otaSession(C &c, const char *password) {
   }
   c.write(&st, 1);
   if (st == OTA_OK) {
-    delay(300);  // que el ultimo byte llegue al ordenador antes del reinicio
+    delay(300);  // let the last byte reach the computer before the restart
     otaRestart();
   }
 }
 
-// Tarea propia en el nucleo 0: una subida tarda unos segundos y asi el ciclo del PLC
-// (nucleo 1) no se detiene. El puerto solo esta abierto con el PLC en STOP y el Wi-Fi
-// conectado; en RUN se cierra.
+// Own task on core 0: an upload takes a few seconds and this way the PLC scan
+// (core 1) does not stop. The port is only open with the PLC in STOP and the Wi-Fi
+// connected; in RUN it is closed.
 #if defined(MBTCP_WIFI) || defined(STAMPLC_ETH_IDF)
 void otaTask(void *) {
   static WiFiServer server(OTA_PORT);
@@ -1680,9 +1680,9 @@ void otaTask(void *) {
 #endif
 
 void otaStartTask() {
-  // Sin contrasena (red abierta) no se activa: cualquiera podria cambiar el programa.
+  // Without a password (open network) it is not enabled: anyone could change the program.
   if (strlen(STAMPLC_OTA_PWD) < 8) return;
-  // Sal de la clave: propia de cada placa, a partir de su MAC de fabrica
+  // Key salt: unique to each board, from its factory MAC
   uint8_t mac[6] = {0};
   esp_efuse_mac_get_default(mac);
   OtaSha256 s;
@@ -1700,27 +1700,27 @@ void otaStartTask() {
 
 #endif
 
-// --- Pagina web de estado ---
-// http://IP/ muestra el estado de la placa y se refresca sola con /estado.json. Con OTA
-// activo (hay contrasena de Wi-Fi), tambien RUN/STOP y poner en hora con contrasena: /reto da
-// un nonce y /mando?c=run|stop|hora[&v=VALOR]&n=NONCE&t=HMAC(K, "WEB" | nonce | orden), con
-// orden = c, o c:v si hay valor, y la misma clave K que el OTA. Subir el programa (en STOP):
-// /fwinicio?s=TAMANO&h=SHA256&n=NONCE&t=HMAC(K, "WEB" | nonce | "fw:TAMANO:SHA256") abre la
-// sesion y despues POST /firmware lleva el programa cifrado como el OTA (flujo HMAC(Ke, n BE32)
-// con Ke = HMAC(K, "WENC" | nonce)); se comprueba el SHA-256 firmado antes de aceptarlo.
-// Red Wi-Fi (en STOP): /red guarda en la NVS una red que sustituye a la del proyecto; la nueva
-// contrasena viaja cifrada. Se prueba una vez al reiniciar y solo se queda si en 3 minutos llega
-// una peticion a la pagina por esa red; si no, o si se corta la corriente, vuelve la anterior.
-// Wi-Fi propio "StamPLC-XXXX" (192.168.4.1, clave = la de la placa) para configurar la red desde
-// cero: con B mantenido 2 s al encender, o solo si en 5 minutos no hay conexion a ninguna red.
-// La contrasena no viaja y cada nonce vale una vez y 30 s. Servidor HTTP minimo propio en el
-// nucleo 0 (como el OTA), por Wi-Fi o por Ethernet. "STAMPLC_NO_WEB 1" la quita.
+// --- Status web page ---
+// http://IP/ shows the board state and refreshes itself with /estado.json. With OTA
+// active (there is a Wi-Fi password), also RUN/STOP and set time with password: /reto gives
+// a nonce and /mando?c=run|stop|hora[&v=VALUE]&n=NONCE&t=HMAC(K, "WEB" | nonce | order), with
+// order = c, or c:v if there is a value, and the same key K as the OTA. Program upload (in STOP):
+// /fwinicio?s=SIZE&h=SHA256&n=NONCE&t=HMAC(K, "WEB" | nonce | "fw:SIZE:SHA256") opens the
+// session and then POST /firmware carries the program encrypted as in the OTA (stream HMAC(Ke, n BE32)
+// with Ke = HMAC(K, "WENC" | nonce)); the signed SHA-256 is checked before accepting it.
+// Wi-Fi network (in STOP): /red stores in the NVS a network that replaces the project one; the new
+// password travels encrypted. It is tried once at restart and only kept if within 3 minutes a
+// request reaches the page through that network; otherwise, or after a power cut, the old one returns.
+// Own Wi-Fi "StamPLC-XXXX" (192.168.4.1, password = the board's) to set the network up from
+// scratch: with B held 2 s at power-on, or by itself after 5 minutes without any network.
+// The password never travels and each nonce is valid once and for 30 s. Minimal HTTP server of
+// our own on core 0 (like the OTA), over Wi-Fi or Ethernet. "STAMPLC_NO_WEB 1" removes it.
 #if defined(STAMPLC_WEB)
 constexpr uint16_t WEB_PORT = 80;
 constexpr uint32_t WEB_REQ_TIMEOUT_MS = 1000;
 
-// La pagina se envia en partes (WEB_PAGE_A, WEB_JS con la contrasena, RUN/STOP y subida, y
-// WEB_PAGE_B), sin copiarla entera en memoria
+// The page is sent in parts (WEB_PAGE_A, WEB_JS with password, RUN/STOP and upload, and
+// WEB_PAGE_B), without copying it whole into memory
 #if defined(STAMPLC_WEB)
 const char WEB_PAGE_A[] = R"HTML(<!DOCTYPE html>
 <html lang="en"><head><meta charset="utf-8">
@@ -1966,7 +1966,7 @@ tab(TAB);(async function loop(){await tick();setTimeout(loop,250)})();
 )HTML";
 #endif
 
-// Cuerpo en varias partes seguidas (la pagina comparte su JavaScript)
+// Body in several consecutive parts (the page shares its JavaScript)
 template <class C>
 void webSendParts(C &c, const char *status, const char *type, const char *const parts[], size_t count) {
   size_t len = 0;
@@ -1980,7 +1980,7 @@ void webSendParts(C &c, const char *status, const char *type, const char *const 
   for (size_t k = 0; k < count; ++k) {
     const size_t plen = strlen(parts[k]);
     size_t sent = 0;
-    while (sent < plen) {  // en trozos: el envio por Wi-Fi acepta poco de una vez
+    while (sent < plen) {  // in pieces: sending over Wi-Fi accepts little at a time
       const size_t chunk = plen - sent > 1024 ? 1024 : plen - sent;
       const size_t w = c.write(reinterpret_cast<const uint8_t *>(parts[k]) + sent, chunk);
       if (w == 0) return;
@@ -1998,7 +1998,7 @@ void webSend(C &c, const char *status, const char *type, const char *body, size_
                          status, type, static_cast<unsigned>(len));
   c.write(reinterpret_cast<const uint8_t *>(head), n);
   size_t sent = 0;
-  while (sent < len) {  // en trozos: el envio por Wi-Fi acepta poco de una vez
+  while (sent < len) {  // in pieces: sending over Wi-Fi accepts little at a time
     const size_t chunk = len - sent > 1024 ? 1024 : len - sent;
     const size_t w = c.write(reinterpret_cast<const uint8_t *>(body) + sent, chunk);
     if (w == 0) break;
@@ -2007,27 +2007,27 @@ void webSend(C &c, const char *status, const char *type, const char *body, size_
 }
 
 #if defined(STAMPLC_WEB_WIFI) && defined(STAMPLC_OTA)
-// Red guardada desde la web (NVS "stamplc_net": "cfg" = confirmada, "new" = por probar)
+// Network saved from the web page (NVS "stamplc_net": "cfg" = confirmed, "new" = to try)
 struct NetCfg {
   char ssid[33];
   char pwd[64];
   uint8_t dhcp;
   uint8_t ip[4], gw[4], mask[4], dns[4];
-  uint32_t proj;  // huella de la red del proyecto cuando se guardo
+  uint32_t proj;  // fingerprint of the project network when it was saved
 };
-static uint8_t g_net_mode = 0;     // 0 = red del proyecto, 1 = guardada, 2 = en prueba
-static NetCfg g_net_cur;           // la que se esta usando si g_net_mode > 0
-static uint32_t g_net_t0 = 0;      // inicio de la prueba
-constexpr uint32_t NET_TRY_MS = 180000;  // 3 minutos para confirmar una red nueva
-constexpr uint32_t AP_AUTO_MS = 300000;   // sin conexion 5 minutos: Wi-Fi propio
-constexpr uint32_t AP_KEEP_MS = 900000;   // con la red ya conectada, el Wi-Fi propio dura 15 min
-static bool g_ap_request = false;         // B al encender
-static uint32_t g_ap_t0 = 0;              // cuando se encendio el Wi-Fi propio
-static bool g_sta_lost = false;           // sin conexion a la red
-static uint32_t g_sta_lost_ms = 0;        // desde cuando
+static uint8_t g_net_mode = 0;     // 0 = project network, 1 = saved, 2 = on trial
+static NetCfg g_net_cur;           // the one in use if g_net_mode > 0
+static uint32_t g_net_t0 = 0;      // start of the trial
+constexpr uint32_t NET_TRY_MS = 180000;  // 3 minutes to confirm a new network
+constexpr uint32_t AP_AUTO_MS = 300000;   // 5 minutes without connection: own Wi-Fi
+constexpr uint32_t AP_KEEP_MS = 900000;   // with the network connected, the own Wi-Fi lasts 15 min
+static bool g_ap_request = false;         // B at power-on
+static uint32_t g_ap_t0 = 0;              // when the own Wi-Fi was started
+static bool g_sta_lost = false;           // no connection to the network
+static uint32_t g_sta_lost_ms = 0;        // since when
 #endif
 
-// Texto JSON entre comillas, sin caracteres de control
+// JSON text in quotes, without control characters
 #if defined(STAMPLC_WEB)
 static void webJsonStr(char *out, size_t out_n, const char *in) {
   size_t o = 0;
@@ -2081,7 +2081,7 @@ void webSendStatus(WiFiClient &c) {
 #endif
 #if defined(MBTCP_WIFI)
   static const uint8_t k_proj_ip[] = {MBTCP_IP};
-  bool dhcp = sizeof(k_proj_ip) < 4;  // el proyecto sin IP fija usa DHCP
+  bool dhcp = sizeof(k_proj_ip) < 4;  // the project without a fixed IP uses DHCP
   int red = 0;
 #if defined(STAMPLC_OTA)
   red = g_net_mode;
@@ -2105,10 +2105,10 @@ void webSendStatus(WiFiClient &c) {
       static_cast<int>(g_cur_ma), static_cast<unsigned long>(millis() / 1000UL),
       g_ds_enabled ? 1 : 0, g_ds_ok ? 1 : 0, static_cast<int>(g_ds_temp_dc),
       tof_on, tof_ok, tof_mm, env_on, env_ok, env_t, env_h, env_p);
-  if (n > 1 && n < static_cast<int>(sizeof(b))) {  // se anade la red antes de la llave final
+  if (n > 1 && n < static_cast<int>(sizeof(b))) {  // the network is added before the closing brace
     if (eth) {
-      // Con Ethernet, solo la marca: 1 = proyecto Ethernet (contrasena de subida),
-      // 2 = proyecto Wi-Fi que arranco por cable (contrasena del Wi-Fi)
+      // With Ethernet, only the mark: 1 = Ethernet project (upload password),
+      // 2 = Wi-Fi project that started on the cable (Wi-Fi password)
 #if defined(MBTCP_WIFI)
       n += snprintf(b + n - 1, sizeof(b) - n + 1, ",\"eth\":2}") - 1;
 #else
@@ -2129,7 +2129,7 @@ void webSendStatus(WiFiClient &c) {
 
 #endif
 
-// "GET /ruta?consulta HTTP/1.1" -> ruta y consulta (POST: el cuerpo queda por leer)
+// "GET /path?query HTTP/1.1" -> path and query (POST: the body is still to be read)
 static bool webParseLine(const char *line, char *path, size_t path_n, char *query, size_t query_n,
                          bool &post) {
   const char *p;
@@ -2149,13 +2149,13 @@ static bool webParseLine(const char *line, char *path, size_t path_n, char *quer
 }
 
 #if defined(STAMPLC_WEB)
-// Lee la primera linea de la peticion ("GET /ruta?consulta HTTP/1.1") y descarta las cabeceras.
+// Reads the first line of the request ("GET /path?query HTTP/1.1") and drops the headers.
 bool webReadRequest(WiFiClient &c, char *path, size_t path_n, char *query, size_t query_n,
                     bool &post) {
   char line[512];
   size_t len = 0;
   bool first_done = false;
-  uint8_t blank = 0;  // \r\n\r\n: fin de las cabeceras
+  uint8_t blank = 0;  // \r\n\r\n: end of the headers
   const uint32_t t0 = millis();
   while (c.connected() && millis() - t0 < WEB_REQ_TIMEOUT_MS) {
     if (!c.available()) {
@@ -2180,10 +2180,10 @@ bool webReadRequest(WiFiClient &c, char *path, size_t path_n, char *query, size_
 #endif
 
 #if defined(STAMPLC_OTA)
-// --- RUN/STOP y poner en hora, con contrasena ---
-constexpr uint32_t WEB_NONCE_MS = 30000;  // un reto vale 30 s y una sola vez
-// Hora pedida desde la web: segundos desde 2000-01-01 00:00:00 en hora local; 0 = nada. La
-// graba en el RTC la tarea del PLC (applyWebRtcSet), duena del I2C.
+// --- RUN/STOP and set time, with password ---
+constexpr uint32_t WEB_NONCE_MS = 30000;  // a challenge is valid for 30 s and only once
+// Time requested from the web page: seconds since 2000-01-01 00:00:00 in local time; 0 = none.
+// The PLC task writes it to the RTC (applyWebRtcSet), as owner of the I2C.
 volatile uint32_t g_web_rtc_set = 0;
 
 void applyWebRtcSet() {
@@ -2194,15 +2194,15 @@ void applyWebRtcSet() {
   const uint32_t rem  = value % 86400UL;
   int32_t year = 0;
   uint32_t month = 0, day = 0;
-  civilFromDays(static_cast<int32_t>(days) + 10957, year, month, day);  // 10957 dias de 1970 a 2000
-  const uint8_t wday0 = static_cast<uint8_t>((6 + days) % 7);           // 2000-01-01 fue sabado
+  civilFromDays(static_cast<int32_t>(days) + 10957, year, month, day);  // 10957 days from 1970 to 2000
+  const uint8_t wday0 = static_cast<uint8_t>((6 + days) % 7);           // 2000-01-01 was a Saturday
   rtcWrite(year, month, day, wday0, rem / 3600, (rem % 3600) / 60, rem % 60);
-  g_sensors_read_once = false;  // releer el RTC en el siguiente ciclo
+  g_sensors_read_once = false;  // read the RTC again on the next scan
 }
 static uint8_t g_web_nonce[16];
 static uint32_t g_web_nonce_ms = 0;
 static bool g_web_nonce_ok = false;
-// Cuanto espera la tarea web a la clave si aun se esta calculando; si no llega, "espera"
+// How long the web task waits for the key if it is still being computed; if late, "espera"
 constexpr uint32_t WEB_KEY_WAIT_MS = 3000;
 
 static bool webCtrlAvailable() { return strlen(STAMPLC_OTA_PWD) >= 8; }
@@ -2223,7 +2223,7 @@ static int webHexVal(char ch) {
   return -1;
 }
 
-// Exactamente 2*n cifras hexadecimales
+// Exactly 2*n hexadecimal digits
 static bool webUnhex(const char *s, uint8_t *out, size_t n) {
   if (strlen(s) != 2 * n) return false;
   for (size_t i = 0; i < n; ++i) {
@@ -2234,7 +2234,7 @@ static bool webUnhex(const char *s, uint8_t *out, size_t n) {
   return true;
 }
 
-// Valor de "nombre=" en la consulta (sin decodificar: solo letras y cifras)
+// Value of "name=" in the query (not decoded: only letters and digits)
 static bool webQueryGet(const char *q, const char *name, char *out, size_t out_n) {
   const size_t nl = strlen(name);
   while (*q) {
@@ -2279,15 +2279,15 @@ static void webSendError(C &c, const char *e) {
   webSendJsonText(c, b);
 }
 
-// --- Red Wi-Fi guardada desde la web ---
+// --- Wi-Fi network saved from the web page ---
 #define STAMPLC_STR2(...) #__VA_ARGS__
 #define STAMPLC_STR(...) STAMPLC_STR2(__VA_ARGS__)
-#if defined(STAMPLC_WEB_WIFI)  // red guardada, Wi-Fi propio y busqueda de redes: solo Wi-Fi
+#if defined(STAMPLC_WEB_WIFI)  // saved network, own Wi-Fi and network scan: Wi-Fi only
 #ifndef MBTCP_SSID
 #define MBTCP_SSID ""
 #endif
 
-// Huella de la red del proyecto: si cambia (programa con otra red), manda el proyecto
+// Fingerprint of the project network: if it changes (program with another network), the project wins
 static uint32_t netProjHash() {
   const char *parts[] = {MBTCP_SSID, MBTCP_PWD, STAMPLC_STR(MBTCP_IP), STAMPLC_STR(MBTCP_GATEWAY),
                          STAMPLC_STR(MBTCP_SUBNET), STAMPLC_STR(MBTCP_DNS)};
@@ -2333,8 +2333,8 @@ static void netCfgClearAll() {
   p.end();
 }
 
-// Al arrancar (desde modbus_tcp.cpp): primero la red por probar, que se borra ya de la NVS
-// (asi un reinicio o un corte durante la prueba vuelve a la anterior); si no, la confirmada.
+// At start-up (from modbus_tcp.cpp): first the network on trial, deleted from the NVS at once
+// (so a restart or a power cut during the trial goes back to the old one); else the confirmed one.
 static bool netCfgBegin() {
   NetCfg n;
   uint8_t mode = 0;
@@ -2346,7 +2346,7 @@ static bool netCfgBegin() {
   } else {
     return false;
   }
-  if (n.proj != netProjHash()) {  // el proyecto trae otra red: manda el proyecto
+  if (n.proj != netProjHash()) {  // the project brings another network: the project wins
     netCfgClearAll();
     Serial.println("[HAL:StamPLC] The project network has changed: the one saved from the web page is dropped");
     return false;
@@ -2360,7 +2360,7 @@ static bool netCfgBegin() {
   return true;
 }
 
-// Llega una peticion por la red en prueba: se confirma
+// A request arrives through the network on trial: it is confirmed
 static void netCfgConfirm() {
   if (g_net_mode != 2) return;
   netCfgWrite("cfg", g_net_cur);
@@ -2368,7 +2368,7 @@ static void netCfgConfirm() {
   Serial.println("[HAL:StamPLC] New network confirmed");
 }
 
-// Sin confirmar en NET_TRY_MS: reinicio, que arranca con la red anterior
+// Not confirmed within NET_TRY_MS: restart, which starts with the previous network
 static void netCfgWatch() {
   if (g_net_mode == 2 && millis() - g_net_t0 > NET_TRY_MS) {
     Serial.println("[HAL:StamPLC] New network not confirmed: back to the previous one");
@@ -2377,8 +2377,8 @@ static void netCfgWatch() {
   }
 }
 
-// Botones al encender: 0 = ninguno u otra combinacion, 1 = A y C (rescate), 2 = solo B (Wi-Fi
-// propio). pressed: si hay algun boton abajo, sea cual sea la combinacion.
+// Buttons at power-on: 0 = none or another combination, 1 = A and C (rescue), 2 = B only (own
+// Wi-Fi). pressed: whether any button is down, whatever the combination.
 static uint8_t netBootButtons(bool &pressed) {
   uint8_t raw = 0xFF;
   pressed = false;
@@ -2390,17 +2390,17 @@ static uint8_t netBootButtons(bool &pressed) {
   return 0;
 }
 
-// LED RGB durante el arranque (activo en bajo); despues lo vuelve a mandar el programa
+// RGB LED during start-up (active low); afterwards the program drives it again
 static void netBootLed(uint8_t on_bits) {
   const uint8_t next = static_cast<uint8_t>((g_pi_out_cache | LED_MASK) & ~on_bits);
   if (i2cWriteReg(STAMPLC_PI4IOE_ADDR, PI_REG_OUTPUT, next)) g_pi_out_cache = next;
 }
 
-// Al encender, en los primeros 3 s: A y C mantenidos 1 s seguidos borran la red guardada
-// (rescate, LED rojo); B mantenido 1 s enciende el Wi-Fi propio (LED azul). Basta con que la
-// pulsacion dure 1 s en cualquier momento de la ventana, y se lee cada 50 ms, asi que una
-// lectura temprana a 0 (pull-up recien activados) no dispara nada. Sin ningun boton en los
-// primeros 500 ms no se espera mas.
+// At power-on, in the first 3 s: A and C held 1 s in a row delete the saved network
+// (rescue, red LED); B held 1 s starts the own Wi-Fi (blue LED). The press only has to
+// last 1 s at any time in the window, and it is read every 50 ms, so an early
+// reading at 0 (pull-ups just enabled) triggers nothing. Without any button in the
+// first 500 ms it waits no longer.
 static void netCfgRescueCheck() {
   if (!g_pi4ioe_ok) return;
   const uint32_t t0 = millis();
@@ -2431,11 +2431,11 @@ static void netCfgRescueCheck() {
     netBootLed(1U << LED_B_BIT);
     Serial.println("[HAL:StamPLC] B at power-on: starting the board's own Wi-Fi");
   }
-  delay(1500);  // el LED encendido: ya se puede soltar
+  delay(1500);  // LED on: the button can be released now
   netBootLed(0);
 }
 
-// Wi-Fi propio, ademas de seguir intentando la red (AP + STA)
+// Own Wi-Fi, while still trying the network (AP + STA)
 static void apStart(const char *why) {
   if (g_ap_active) return;
   uint8_t mac[6] = {0};
@@ -2460,8 +2460,8 @@ static void apStop() {
   Serial.println("[HAL:StamPLC] Own Wi-Fi off (the network is connected)");
 }
 
-// En la tarea web: encender por B o tras 5 min sin red; apagar cuando la red lleva conectada
-// y el Wi-Fi propio ha durado 15 minutos
+// In the web task: start by B or after 5 min without network; stop when the network has been
+// connected and the own Wi-Fi has lasted 15 minutes
 static void apWatch() {
   const bool sta = WiFi.status() == WL_CONNECTED;
   if (sta) {
@@ -2471,7 +2471,7 @@ static void apWatch() {
     g_sta_lost_ms = millis();
   }
   if (!g_ap_active) {
-    if (g_ap_request && millis() > 5000) {  // B al encender, una vez arrancada la red
+    if (g_ap_request && millis() > 5000) {  // B at power-on, once the network has started
       g_ap_request = false;
       apStart("button B");
     } else if (g_sta_lost && millis() - g_sta_lost_ms > AP_AUTO_MS) {
@@ -2482,7 +2482,7 @@ static void apWatch() {
   }
 }
 
-// Redes Wi-Fi cercanas, para elegir en la pagina (tarda unos segundos)
+// Nearby Wi-Fi networks, to choose on the page (takes a few seconds)
 static void webSendScan(WiFiClient &c) {
   const int16_t n = WiFi.scanNetworks();
   char b[1400];
@@ -2519,7 +2519,7 @@ static bool webParseIp(const char *s, uint8_t out[4]) {
   return *s == '\0';
 }
 
-// Comprueba reto y firma de lo firmado (texto); envia el error si falla
+// Checks challenge and signature of what was signed (text); sends the error if it fails
 static bool webAuth(WiFiClient &c, const uint8_t nonce[16], const uint8_t tag[32], const char *signed_text,
                     OtaHmacKey &key) {
   if (g_ota_locked_until && (int32_t)(millis() - g_ota_locked_until) < 0) {
@@ -2549,8 +2549,8 @@ static bool webAuth(WiFiClient &c, const uint8_t nonce[16], const uint8_t tag[32
   return true;
 }
 
-// /red?sh=SSIDHEX&pe=CLAVECIFRADA&d=0|1&ip=&gw=&mk=&dn=&n=&t=
-// Firmado: "red:" sh ":" pe ":" d ":" ip ":" gw ":" mk ":" dn. Clave vacia = la actual.
+// /red?sh=SSIDHEX&pe=ENCRYPTEDPWD&d=0|1&ip=&gw=&mk=&dn=&n=&t=
+// Signed: "red:" sh ":" pe ":" d ":" ip ":" gw ":" mk ":" dn. Empty password = the current one.
 static void webNetSave(WiFiClient &c, const char *query) {
   if (!webCtrlAvailable()) { webSendError(c, "nodisp"); return; }
   char sh[72], pe[136], d[4], ip[20], gw[20], mk[20], dn[20], nhex[40], thex[72];
@@ -2588,7 +2588,7 @@ static void webNetSave(WiFiClient &c, const char *query) {
   if (!webAuth(c, nonce, tag, signed_text, key)) return;
   if (!otaPlcStopped()) { webSendError(c, "run"); return; }
 
-  if (pwd_len) {  // descifrar: flujo HMAC(Kn, i BE32) con Kn = HMAC(K, "WNET" | nonce)
+  if (pwd_len) {  // decrypt: stream HMAC(Kn, i BE32) with Kn = HMAC(K, "WNET" | nonce)
     uint8_t kn[32], stream[32], cb[4];
     otaHmac(key, (const uint8_t *)"WNET", 4, nonce, 16, nullptr, 0, kn);
     OtaHmacKey knk;
@@ -2599,18 +2599,18 @@ static void webNetSave(WiFiClient &c, const char *query) {
       for (size_t j = 0; j < 32 && i + j < pwd_len; ++j) n.pwd[i + j] = static_cast<char>(enc_pwd[i + j] ^ stream[j]);
     }
     n.pwd[pwd_len] = '\0';
-  } else {  // la contrasena actual
+  } else {  // the current password
     strlcpy(n.pwd, g_net_mode > 0 ? g_net_cur.pwd : MBTCP_PWD, sizeof(n.pwd));
   }
   n.proj = netProjHash();
   netCfgWrite("new", n);
   webSendJsonText(c, "{\"ok\":1}");
   c.flush();
-  delay(500);  // que la respuesta llegue antes del reinicio
+  delay(500);  // let the answer arrive before the restart
   ESP.restart();
 }
 
-#endif  // STAMPLC_WEB (red y Wi-Fi propio)
+#endif  // STAMPLC_WEB (network and own Wi-Fi)
 
 template <class C>
 static void webCommand(C &c, const char *query) {
@@ -2632,18 +2632,18 @@ static void webCommand(C &c, const char *query) {
   else if (strcmp(cmd, "redproy") == 0 && val[0] == '\0') what = CMD_NET_PROJECT;
 #endif
   else if (strcmp(cmd, "hora") == 0) {
-    // Segundos desde 2000 en hora local, solo cifras y dentro de 2000-2099
+    // Seconds since 2000 in local time, digits only and within 2000-2099
     size_t n = strlen(val);
     if (n == 0 || n > 10) { webSendError(c, "orden"); return; }
     for (size_t i = 0; i < n; ++i) {
       if (val[i] < '0' || val[i] > '9') { webSendError(c, "orden"); return; }
     }
     const unsigned long long v = strtoull(val, nullptr, 10);
-    if (v == 0 || v >= 3155760000ULL) { webSendError(c, "orden"); return; }  // 100 anos
+    if (v == 0 || v >= 3155760000ULL) { webSendError(c, "orden"); return; }  // 100 years
     value = static_cast<uint32_t>(v);
     what = CMD_TIME;
   } else { webSendError(c, "orden"); return; }
-  // Lo firmado: la orden, y su valor si lo tiene ("hora:789012345")
+  // What is signed: the command, and its value if it has one ("hora:789012345")
   char signed_cmd[24];
   if (val[0]) snprintf(signed_cmd, sizeof(signed_cmd), "%s:%s", cmd, val);
   else snprintf(signed_cmd, sizeof(signed_cmd), "%s", cmd);
@@ -2654,20 +2654,20 @@ static void webCommand(C &c, const char *query) {
   }
   g_ota_locked_until = 0;
 
-  // El reto se gasta al usarlo, salga bien o mal
+  // The challenge is spent when used, whether it works or not
   const bool fresh = g_web_nonce_ok && millis() - g_web_nonce_ms < WEB_NONCE_MS &&
                      otaEqual(nonce, g_web_nonce, sizeof(nonce));
   g_web_nonce_ok = false;
   if (!fresh) { webSendError(c, "reto"); return; }
 
-  if (!otaKeyWait(WEB_KEY_WAIT_MS)) { webSendError(c, "espera"); return; }  // misma clave que el OTA
+  if (!otaKeyWait(WEB_KEY_WAIT_MS)) { webSendError(c, "espera"); return; }  // same key as the OTA
   OtaHmacKey key;
   otaHmacKey(key, g_ota_key, sizeof(g_ota_key));
   uint8_t expect[32];
   otaHmac(key, (const uint8_t *)"WEB", 3, nonce, sizeof(nonce), (const uint8_t *)signed_cmd,
           strlen(signed_cmd), expect);
   if (!otaEqual(expect, tag, sizeof(tag))) {
-    if (++g_ota_fails >= OTA_MAX_FAILS) {  // los fallos cuentan junto con los del OTA
+    if (++g_ota_fails >= OTA_MAX_FAILS) {  // failures count together with the OTA ones
       g_ota_fails = 0;
       g_ota_locked_until = millis() + OTA_LOCKOUT_MS;
       if (!g_ota_locked_until) g_ota_locked_until = 1;
@@ -2677,7 +2677,7 @@ static void webCommand(C &c, const char *query) {
   }
   g_ota_fails = 0;
 #if defined(STAMPLC_WEB_WIFI)
-  if (what == CMD_NET_PROJECT) {  // borrar la red guardada y volver a la del proyecto (en STOP)
+  if (what == CMD_NET_PROJECT) {  // delete the saved network and go back to the project one (in STOP)
     if (!otaPlcStopped()) { webSendError(c, "run"); return; }
     netCfgClearAll();
     webSendJsonText(c, "{\"ok\":1}");
@@ -2692,15 +2692,15 @@ static void webCommand(C &c, const char *query) {
   webSendJsonText(c, "{\"ok\":1}");
 }
 
-// --- Subir el programa desde el navegador (solo en STOP) ---
-constexpr uint32_t WEB_FW_START_MS = 30000;  // tras /fwinicio, el POST debe empezar en 30 s
+// --- Program upload from the browser (STOP only) ---
+constexpr uint32_t WEB_FW_START_MS = 30000;  // after /fwinicio, the POST must start within 30 s
 static bool g_fw_active = false;
 static uint32_t g_fw_size = 0;
 static uint32_t g_fw_started_ms = 0;
 static uint8_t g_fw_sha[32];
 static OtaHmacKey g_fw_kenc;
 
-// Abre la sesion: comprueba la firma y el estado y reserva la particion
+// Opens the session: checks the signature and the state and reserves the partition
 template <class C>
 static void webFwStart(C &c, const char *query) {
   if (!webCtrlAvailable()) { webSendError(c, "nodisp"); return; }
@@ -2733,7 +2733,7 @@ static void webFwStart(C &c, const char *query) {
   if (!otaKeyWait(WEB_KEY_WAIT_MS)) { webSendError(c, "espera"); return; }
   OtaHmacKey key;
   otaHmacKey(key, g_ota_key, sizeof(g_ota_key));
-  char signed_cmd[88];  // "fw:" + tamano + ":" + sha en hexadecimal, como lo firma la pagina
+  char signed_cmd[88];  // "fw:" + size + ":" + sha in hexadecimal, as the page signs it
   char sha_lower[65];
   webHex(g_fw_sha, sizeof(g_fw_sha), sha_lower);
   snprintf(signed_cmd, sizeof(signed_cmd), "fw:%lu:%s", static_cast<unsigned long>(size), sha_lower);
@@ -2753,7 +2753,7 @@ static void webFwStart(C &c, const char *query) {
 
   if (!otaPlcStopped()) { webSendError(c, "run"); return; }
   if (g_ota_pct >= 0) { webSendError(c, "ocupado"); return; }
-  if (g_fw_active) { Update.abort(); g_fw_active = false; }  // sesion anterior sin terminar
+  if (g_fw_active) { Update.abort(); g_fw_active = false; }  // previous session not finished
   if (size == 0 || !Update.begin(size, U_FLASH)) { webSendError(c, "tamano"); return; }
 
   uint8_t ke[32];
@@ -2765,7 +2765,7 @@ static void webFwStart(C &c, const char *query) {
   webSendJsonText(c, "{\"ok\":1}");
 }
 
-// Una sesion abierta y sin POST caduca: se libera la particion
+// An open session without POST expires: the partition is released
 static void webFwExpire() {
   if (g_fw_active && millis() - g_fw_started_ms > WEB_FW_START_MS) {
     Update.abort();
@@ -2773,7 +2773,7 @@ static void webFwExpire() {
   }
 }
 
-// POST /firmware: el cuerpo es el programa cifrado, exactamente g_fw_size bytes
+// POST /firmware: the body is the encrypted program, exactly g_fw_size bytes
 template <class C>
 static void webFwData(C &c) {
   webFwExpire();
@@ -2782,7 +2782,7 @@ static void webFwData(C &c) {
   if (!otaPlcStopped()) { Update.abort(); webSendError(c, "run"); return; }
   OtaSha256 sha;
   otaShaInit(sha);
-  static uint8_t buf[1024];  // multiplo de 32: cada bloque de flujo cae entero en un trozo
+  static uint8_t buf[1024];  // multiple of 32: each stream block falls whole in one piece
   uint8_t stream[32];
   uint32_t done = 0, counter = 0;
   const char *err = nullptr;
@@ -2806,7 +2806,7 @@ static void webFwData(C &c) {
     uint8_t got[32];
     otaShaEnd(sha, got);
     if (!otaEqual(got, g_fw_sha, 32)) err = "hash";
-    else if (!Update.end(false)) err = "flash";  // tambien valida la imagen
+    else if (!Update.end(false)) err = "flash";  // also validates the image
   }
   if (err) {
     Update.abort();
@@ -2816,7 +2816,7 @@ static void webFwData(C &c) {
   }
   webSendJsonText(c, "{\"ok\":1}");
   c.flush();
-  delay(300);  // que la respuesta llegue al navegador antes del reinicio
+  delay(300);  // let the answer reach the browser before the restart
   otaRestart();
 }
 #endif
@@ -2827,7 +2827,7 @@ void webTask(void *) {
   bool listening = false;
   for (;;) {
 #if defined(STAMPLC_WEB_WIFI) && defined(STAMPLC_OTA)
-    if (!netIsEthernet()) apWatch();  // con cable, sin Wi-Fi propio
+    if (!netIsEthernet()) apWatch();  // on the cable, no own Wi-Fi
 #endif
     bool can = netUp();
 #if defined(STAMPLC_WEB_WIFI) && defined(STAMPLC_OTA)
@@ -2853,7 +2853,7 @@ void webTask(void *) {
         bool post = false;
         if (webReadRequest(client, path, sizeof(path), query, sizeof(query), post)) {
 #if defined(STAMPLC_WEB_WIFI) && defined(STAMPLC_OTA)
-          // Llega por la red en prueba (no por el Wi-Fi propio): se queda
+          // Arrives through the network on trial (not through the own Wi-Fi): it stays
           if (WiFi.status() == WL_CONNECTED && client.localIP() == WiFi.localIP()) netCfgConfirm();
 #endif
           if (post) {
@@ -2902,7 +2902,7 @@ void webStartTask() {
 } // namespace
 
 #if defined(STAMPLC_WEB_WIFI) && defined(STAMPLC_OTA)
-// modbus_tcp.cpp: arranca el Wi-Fi con la red guardada desde la pagina web, si la hay
+// modbus_tcp.cpp: starts the Wi-Fi with the network saved from the web page, if there is one
 extern "C" bool mbtcp_wifi_begin_override(void) { return netCfgBegin(); }
 #endif
 
@@ -2914,25 +2914,25 @@ uint8_t pinMask_AOUT[1] = {0};
 extern "C" uint8_t set_hardware_pwm(uint8_t, float, float);
 
 #if defined(STAMPLC_ETH_IDF)
-// Reinicio por software del W5500 (MR.RST): al reiniciarse el ESP32 el W5500 sigue encendido
-// y conserva su estado; asi el controlador lo encuentra como recien encendido. Primero se
-// sube CS, por si el reinicio corto una transferencia a medias.
+// Software reset of the W5500 (MR.RST): when the ESP32 restarts the W5500 stays powered
+// and keeps its state; this way the driver finds it as just powered on. CS is raised
+// first, in case the restart cut a transfer half-way.
 static uint8_t w5500Mr(uint8_t ctl, uint8_t val) {
   SPI.beginTransaction(SPISettings(8000000, MSBFIRST, SPI_MODE0));
   digitalWrite(MBETH_ESP_SPI_CS, LOW);
-  SPI.transfer(0x00);  // direccion 0x0000: MR
+  SPI.transfer(0x00);  // address 0x0000: MR
   SPI.transfer(0x00);
-  SPI.transfer(ctl);   // 0x04 escribir / 0x00 leer, registros comunes
+  SPI.transfer(ctl);   // 0x04 write / 0x00 read, common registers
   const uint8_t r = SPI.transfer(val);
   digitalWrite(MBETH_ESP_SPI_CS, HIGH);
   SPI.endTransaction();
   return r;
 }
 
-// El servicio de interrupciones de los GPIO se instala a traves de la tarea "ipc" del nucleo
-// que lo pide, que tiene muy poca pila. Si lo pide ETH (nucleo 1) justo tras un reinicio por
-// software, las interrupciones del USB (nucleo 1, conectado desde antes) pueden desbordarla.
-// Se instala aqui desde el nucleo 0, y ETH lo encuentra ya instalado.
+// The GPIO interrupt service is installed through the "ipc" task of the core
+// that asks for it, which has very little stack. If ETH (core 1) asks right after a software
+// restart, the USB interrupts (core 1, connected since before) can overflow it.
+// It is installed here from core 0, and ETH finds it already installed.
 static volatile bool g_gpio_isr_done = false;
 static void gpioIsrTask(void *) {
   gpio_install_isr_service(0);
@@ -2960,21 +2960,21 @@ static void w5500SoftReset() {
 
 void hardwareInit() {
 #if ARDUINO_USB_MODE && ARDUINO_USB_CDC_ON_BOOT
-  // USB (HWCDC): con el cable puesto y nadie leyendo en el PC, cada escritura espera a que
-  // haya sitio hasta 20 x 100 ms (nucleo 3.3.10). Con 0 el texto se descarta en vez de
-  // esperar, y un Serial.print en el ciclo del PLC ya no puede pararlo (regla 5).
+  // USB (HWCDC): with the cable in and nobody reading on the PC, each write waits for
+  // room up to 20 x 100 ms (core 3.3.10). With 0 the text is dropped instead of
+  // waiting, and a Serial.print in the PLC scan can no longer stop it (rule 5).
   Serial.setTxTimeoutMs(0);
 #endif
 
-  // Wi-Fi sin ahorro de energia (modem sleep). Con el ahorro, la radio dormita entre balizas y
-  // cada peticion a la placa (pagina web, Modbus, OTA) espera hasta unos 300 ms. Se guarda aqui,
-  // antes de que arranque el Wi-Fi, y el nucleo lo aplica cada vez que arranca la estacion.
-  // La placa va siempre alimentada, asi que el consumo extra no importa.
+  // Wi-Fi without power saving (modem sleep). With it, the radio dozes between beacons and
+  // every request to the board (web page, Modbus, OTA) waits up to about 300 ms. Stored here,
+  // before the Wi-Fi starts, and the core applies it every time the station starts.
+  // The board is always powered, so the extra consumption does not matter.
   WiFi.setSleep(false);
 
-  // Reset de G3: reinicia a la vez el AW9523B, el PI4IOE5V6408 y la pantalla. Lo da el HAL
-  // y no la libreria de la pantalla, para que los expansores no dependan de ella. Mismos
-  // tiempos que esa libreria: 10 ms en bajo y 64 ms de espera tras soltarlo.
+  // G3 reset: resets the AW9523B, the PI4IOE5V6408 and the display together. The HAL gives it
+  // and not the display library, so the expanders do not depend on it. Same
+  // timings as that library: 10 ms low and 64 ms wait after releasing it.
   pinMode(STAMPLC_IOEXP_RST, OUTPUT);
   digitalWrite(STAMPLC_IOEXP_RST, LOW);
   delay(10);
@@ -2990,11 +2990,11 @@ void hardwareInit() {
 #endif
 
 
-  // RS485 (conector PWR-485): RX G39, TX G0. La direccion (G46) la maneja el firmware
-  // con MBSERIAL_TXPIN. Se fija aqui porque el firmware abre Serial1 sin indicar pines.
+  // RS485 (PWR-485 connector): RX G39, TX G0. The direction (G46) is driven by the firmware
+  // with MBSERIAL_TXPIN. Set here because the firmware opens Serial1 without giving pins.
   Serial1.setPins(39, 0);
 
-  // Alimentar el LED RGB
+  // Power the RGB LED
   pinMode(STAMPLC_RGB_PWR, OUTPUT);
   digitalWrite(STAMPLC_RGB_PWR, HIGH);
   delay(10);
@@ -3021,15 +3021,15 @@ void hardwareInit() {
 
   // --- PI4IOE5V6408 ---
   bool pi_ok = true;
-  // Botones: entradas con pull-up interno
+  // Buttons: inputs with internal pull-up
   pi_ok &= piClearBits(PI_REG_IO_DIR, BUTTON_MASK);
   pi_ok &= piSetBits(PI_REG_PULL_SEL, BUTTON_MASK);
   pi_ok &= piSetBits(PI_REG_PULL_EN, BUTTON_MASK);
-  // LED: primero apagado (1), luego quitar alta impedancia y pasar a salida
+  // LED: first off (1), then leave high impedance and switch to output
   pi_ok &= piSetBits(PI_REG_OUTPUT, LED_MASK);
   pi_ok &= piClearBits(PI_REG_HIGH_Z, LED_MASK);
   pi_ok &= piSetBits(PI_REG_IO_DIR, LED_MASK);
-  // Retroiluminacion de la pantalla: P7, activa en bajo -> encendida
+  // Display backlight: P7, active low -> on
   pi_ok &= piClearBits(PI_REG_OUTPUT, BACKLIGHT_MASK);
   pi_ok &= piClearBits(PI_REG_HIGH_Z, BACKLIGHT_MASK);
   pi_ok &= piSetBits(PI_REG_IO_DIR, BACKLIGHT_MASK);
@@ -3040,7 +3040,7 @@ void hardwareInit() {
     Serial.println("[HAL:StamPLC] PI4IOE5V6408 init failed at 0x43");
   }
 #if defined(STAMPLC_WEB_WIFI) && defined(STAMPLC_OTA)
-  netCfgRescueCheck();  // A y C pulsados al encender: se borra la red guardada desde la web
+  netCfgRescueCheck();  // A and C pressed at power-on: the network saved from the web page is deleted
 #endif
 
 #if !defined(STAMPLC_OPT_NO_DISPLAY)
@@ -3062,7 +3062,7 @@ uint8_t set_hardware_pwm(uint8_t, float, float) {
 }
 
 void updateInputBuffers() {
-  // --- Entradas optoacopladas (AW9523B) ---
+  // --- Optocoupled inputs (AW9523B) ---
   if (g_aw9523_ok) {
     uint8_t raw_p0 = 0;
     uint8_t raw_p1 = 0;
@@ -3080,7 +3080,7 @@ void updateInputBuffers() {
     }
   }
 
-  // --- Botones (PI4IOE5V6408), activos en bajo -> 1 = pulsado ---
+  // --- Buttons (PI4IOE5V6408), active low -> 1 = pressed ---
   if (g_pi4ioe_ok) {
     uint8_t raw = 0;
     if (!i2cReadReg(STAMPLC_PI4IOE_ADDR, PI_REG_INPUT, raw)) {
@@ -3099,30 +3099,30 @@ void updateInputBuffers() {
     }
   }
 
-  // --- Sensores (cada 500 ms): %IW0 temp (0,1 C), %IW1 VIN (mV), %IW2 corriente de salida del conector IO (mA) ---
+  // --- Sensors (every 500 ms): %IW0 temp (0.1 C), %IW1 VIN (mV), %IW2 IO connector output current (mA) ---
   readSensors();
   setInputWord(0, static_cast<IEC_UINT>(g_temp_dc));
   setInputWord(1, g_vin_mv);
   setInputWord(2, static_cast<IEC_UINT>(g_cur_ma));
-  // --- RTC: %IX1.3 hora valida, %IW3 HHMM, %IW4 dia de la semana (1 = lunes ... 7 = domingo) ---
+  // --- RTC: %IX1.3 time valid, %IW3 HHMM, %IW4 weekday (1 = Monday ... 7 = Sunday) ---
   setInputBit(1, 3, g_rtc_ok);
-  // %IX1.4: bateria de respaldo del RTC baja
+  // %IX1.4: RTC backup battery low
   setInputBit(1, 4, g_rtc_bat_low);
-  // %IX1.5: hora sincronizada por NTP en las ultimas 3 h
+  // %IX1.5: time synchronised by NTP in the last 3 h
   setInputBit(1, 5, g_ntp_synced);
-  // --- Sensores opcionales: cada dato va a la direccion de su fila (ROW_*). Entre parentesis,
-  // la direccion con todas las filas de STAMPLC.md ---
-  // Sonda DS18B20: responde (%IX1.6), temperatura (0,1 C, entero con signo) (%IW6)
+  // --- Optional sensors: each value goes to the address of its row (ROW_*). In brackets,
+  // the address with all the rows of STAMPLC.md ---
+  // DS18B20 probe: answers (%IX1.6), temperature (0.1 C, signed integer) (%IW6)
   setInputBitRow(ROW_DS_OK, g_ds_ok);
   setInputWordRow(ROW_DS_TEMP, static_cast<IEC_UINT>(g_ds_temp_dc));
 #if defined(STAMPLC_TOF)
-  // ToF presente y con medida valida (%IX1.7); distancia en mm, -1 sin medida (%IW7)
+  // ToF present with a valid measure (%IX1.7); distance in mm, -1 without measure (%IW7)
   setInputBitRow(ROW_TOF_OK, g_tof_ok);
   setInputWordRow(ROW_TOF_MM, static_cast<IEC_UINT>(g_tof_mm));
 #endif
 #if defined(STAMPLC_ENV3)
-  // ENV-III responde (%IX2.0); temperatura (0,1 C, con signo) (%IW8), humedad (0,1 %) (%IW9),
-  // presion absoluta (0,1 hPa) (%IW10)
+  // ENV-III answers (%IX2.0); temperature (0.1 C, signed) (%IW8), humidity (0.1 %) (%IW9),
+  // absolute pressure (0.1 hPa) (%IW10)
   setInputBitRow(ROW_ENV_OK, g_env_ok);
   setInputWordRow(ROW_ENV_TEMP, static_cast<IEC_UINT>(g_env_temp_dc));
   setInputWordRow(ROW_ENV_HUM, g_env_hum_dp);
@@ -3130,13 +3130,13 @@ void updateInputBuffers() {
 #endif
   setInputWord(3, g_rtc_hhmm);
   setInputWord(4, g_rtc_wday);
-  // --- Wi-Fi: %IW5 senal en dBm, entero con signo (0 = sin conexion) ---
+  // --- Wi-Fi: %IW5 signal in dBm, signed integer (0 = not connected) ---
   setInputWord(5, static_cast<IEC_UINT>(g_wifi_rssi));
 }
 
-// Medida del ciclo del PLC: "STAMPLC_CYCLE_STATS 1" en el define de hals.json (viene a 0,
-// apagada). El tiempo entre dos llamadas a updateOutputBuffers(); cada 5 s, por USB: minimo,
-// media, maximo y cuantas pasaron de STAMPLC_CYCLE_LONG_MS.
+// PLC scan measure: "STAMPLC_CYCLE_STATS 1" in the hals.json define (comes at 0,
+// off). The time between two calls to updateOutputBuffers(); every 5 s, over USB: minimum,
+// average, maximum and how many went over STAMPLC_CYCLE_LONG_MS.
 #if defined(STAMPLC_OPT_CYCLE_STATS)
 #ifndef STAMPLC_CYCLE_LONG_MS
 #define STAMPLC_CYCLE_LONG_MS 25
@@ -3180,6 +3180,6 @@ void updateOutputBuffers() {
   g_disp_sel = (page != nullptr && *page <= 255) ? static_cast<uint8_t>(*page) : 0;
   applyRtcSet();
 #if defined(STAMPLC_WEB) && defined(STAMPLC_OTA)
-  applyWebRtcSet();  // hora pedida desde la pagina web
+  applyWebRtcSet();  // time requested from the web page
 #endif
 }

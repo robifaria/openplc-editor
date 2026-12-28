@@ -1,21 +1,16 @@
 #!/usr/bin/env python3
-"""Escribe el pin mapping completo del StamPLC en un proyecto OpenPLC.
-Writes the full StamPLC pin mapping into an OpenPLC project.
+"""Writes the full StamPLC pin mapping into an OpenPLC project.
 
-Pone en devices/pin-mapping.json todas las filas que usa el firmware, en el orden que
-espera (basicas y opcionales), conserva los alias que ya hubiera (por numero de pin), no
-toca las filas de otras placas, pide confirmacion y luego comprueba con list_io.py.
 Puts every row the firmware uses into devices/pin-mapping.json, in its order (basic and
 optional), keeps existing aliases (by pin number), leaves other boards alone, asks before
 writing and then checks with list_io.py.
 
-Cierra el proyecto en el editor antes y abrelo despues.
 Close the project in the editor first and open it again afterwards.
 
-Uso / Usage:
-    python3 set_pins.py ~/Proyectos/OpenPLC [--lang es|en]
-(o / or set_pins_gui.py, la misma herramienta en una ventana / the same tool in a window)
-Idioma por defecto / default language: STAMPLC_LANG, si no / else LANG (es* -> es, si no en).
+Usage:
+    python3 set_pins.py ~/Projects/OpenPLC [--lang es|en]
+(or set_pins_gui.py, the same tool in a window)
+Default language: STAMPLC_LANG, else LANG (es* -> es, otherwise en).
 """
 import json
 import sys
@@ -62,8 +57,8 @@ T = {
     },
 }
 
-# (tipo, pin, alias por defecto), en el orden del firmware. Las basicas van por POSICION;
-# las opcionales (pines 26-28, 36-39 y 43) las busca por numero, detras de las basicas.
+# (type, pin, default alias), in firmware order. The basic rows go by POSITION;
+# the optional ones (pins 26-28, 36-39 and 43) are found by number, after the basic ones.
 FILAS = [
     ('digitalInput', '0', 'IN1'), ('digitalInput', '1', 'IN2'),
     ('digitalInput', '2', 'IN3'), ('digitalInput', '3', 'IN4'),
@@ -117,7 +112,7 @@ def construir(antiguas):
 
 
 def cargar(proyecto, lang='es'):
-    """Lee el proyecto y prepara las filas nuevas. ValueError si no es un proyecto."""
+    """Reads the project and prepares the new rows. ValueError if it is not a project."""
     proyecto = Path(proyecto).expanduser()
     devices = proyecto / 'devices'
     if not devices.is_dir():
@@ -132,7 +127,7 @@ def cargar(proyecto, lang='es'):
             placa_proyecto = None
     texto = ruta.read_text(encoding='utf-8') if ruta.is_file() else ''
     datos = json.loads(texto) if texto.strip() else {}
-    if isinstance(datos, list):  # formato antiguo: una sola lista, de la placa del proyecto
+    if isinstance(datos, list):  # old format: a single list, for the project's board
         datos = {placa_proyecto or PLACA: datos}
     antiguas = datos.get(PLACA, [])
     nuevas, conservados, sobrantes = construir(antiguas)
@@ -143,7 +138,7 @@ def cargar(proyecto, lang='es'):
 
 
 def resumen(e, lang='es'):
-    """Lineas que explican lo que se va a hacer."""
+    """Lines that explain what is going to be done."""
     t = T[lang]
     if e['sin_cambios']:
         return [t['complete'].format(p=PLACA)]
@@ -162,7 +157,7 @@ def resumen(e, lang='es'):
 
 
 def escribir(e):
-    """Escribe el archivo con el mismo formato que el editor."""
+    """Writes the file with the same format as the editor."""
     datos = dict(e['datos'])
     datos[PLACA] = e['nuevas']
     salida = json.dumps(datos, indent=2, ensure_ascii=False)
@@ -172,7 +167,7 @@ def escribir(e):
 
 
 def comprobar(proyecto, lang='es'):
-    """Informe de list_io.py para el proyecto."""
+    """list_io.py report for the project."""
     try:
         return list_io.informe(proyecto, lang)
     except ValueError as err:

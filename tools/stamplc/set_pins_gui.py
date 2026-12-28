@@ -1,16 +1,12 @@
 #!/usr/bin/env python3
-"""Ventana para escribir el pin mapping completo del StamPLC en un proyecto OpenPLC.
-A window to write the full StamPLC pin mapping into an OpenPLC project.
+"""A window to write the full StamPLC pin mapping into an OpenPLC project.
 
-Es set_pins.py con botones, en espanol o en ingles (se elige arriba a la derecha y se
-recuerda). It is set_pins.py with buttons, in Spanish or English (chosen top right and
-remembered).
+It is set_pins.py with buttons, in English or Spanish (chosen top right and remembered).
 
-Cierra el proyecto en el editor antes de escribir y abrelo despues.
 Close the project in the editor before writing and open it again afterwards.
 
-Uso / Usage:
-    python3 tools/stamplc/set_pins_gui.py [carpeta del proyecto / project folder]
+Usage:
+    python3 tools/stamplc/set_pins_gui.py [project folder]
 """
 import json
 import sys
@@ -70,14 +66,14 @@ def guardar_ajustes(d):
         AJUSTES.parent.mkdir(parents=True, exist_ok=True)
         AJUSTES.write_text(json.dumps(d, indent=2), encoding='utf-8')
     except OSError:
-        pass  # sin ajustes guardados, la proxima vez se usa el idioma del sistema
+        pass  # no saved settings: next time the system language is used
 
 
 class Ventana:
     def __init__(self, raiz):
         self.raiz = raiz
         self.estado = None
-        self.ultimo = None  # ('intro' | 'analisis' | 'texto', texto) para retraducir
+        self.ultimo = None  # ('intro' | 'analisis' | 'texto', text) to translate again
         ajustes = leer_ajustes()
         self.lang = ajustes.get('lang') if ajustes.get('lang') in T else set_pins.idioma_por_defecto()
         raiz.geometry('980x640')
@@ -218,7 +214,7 @@ class Ventana:
 def main():
     raiz = tk.Tk()
     v = Ventana(raiz)
-    if len(sys.argv) > 1:  # carpeta opcional en la linea de ordenes
+    if len(sys.argv) > 1:  # optional folder on the command line
         v.carpeta.set(sys.argv[1])
         v.analizar()
     raiz.mainloop()

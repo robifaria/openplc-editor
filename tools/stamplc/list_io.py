@@ -1,18 +1,13 @@
 #!/usr/bin/env python3
-"""Lista las direcciones de E/S de un proyecto OpenPLC con la StamPLC.
-Lists the I/O addresses of an OpenPLC project with the StamPLC.
-
-Lee devices/pin-mapping.json del proyecto y muestra, fila por fila, que senal es,
-su direccion IEC (la del programa), su direccion Modbus (la de QModbus, un SCADA...)
-y su alias. Avisa si algo no cuadra con lo que hace el firmware. Solo lee.
+"""Lists the I/O addresses of an OpenPLC project with the StamPLC.
 
 Reads the project's devices/pin-mapping.json and shows, row by row, the signal, its IEC
-address (the program's), its Modbus address and its alias, and warns if anything does not
-match the firmware. Read only.
+address (the program's), its Modbus address (QModbus, a SCADA...) and its alias, and warns
+if anything does not match the firmware. Read only.
 
-Uso / Usage:
-    python3 list_io.py ~/Proyectos/OpenPLC [--lang es|en]
-Idioma por defecto / default language: STAMPLC_LANG, si no / else LANG (es* -> es, si no en).
+Usage:
+    python3 list_io.py ~/Projects/OpenPLC [--lang es|en]
+Default language: STAMPLC_LANG, else LANG (es* -> es, otherwise en).
 """
 import json
 import os
@@ -27,7 +22,7 @@ TIPOS = {
 }
 ORDEN_TIPOS = ['digitalInput', 'digitalOutput', 'analogInput', 'analogOutput']
 
-# Filas basicas: el firmware escribe/lee por POSICION, en este orden. (pin, es, en)
+# Basic rows: the firmware writes/reads by POSITION, in this order. (pin, es, en)
 BASICAS = {
     'digitalInput': [
         ('0', 'IN1', 'IN1'), ('1', 'IN2', 'IN2'), ('2', 'IN3', 'IN3'), ('3', 'IN4', 'IN4'),
@@ -58,11 +53,11 @@ BASICAS = {
          'Display page (0 auto, 1 board, 2 probe, 3 ToF, 4 ENV-III)'),
     ],
 }
-# La pagina de pantalla (%QW2) es opcional, pero va por posicion como las basicas
+# The display page (%QW2) is optional, but goes by position like the basic rows
 OBLIGATORIAS = {'digitalInput': 14, 'digitalOutput': 8, 'analogInput': 6, 'analogOutput': 2}
 
-# Filas opcionales: el firmware las busca por NUMERO DE PIN
-# Tipo de dato de las entradas analogicas, por pin (INT = puede ser negativo)
+# Optional rows: the firmware finds them by PIN NUMBER
+# Data type of the analog inputs, by pin (INT = may be negative)
 TIPO_AIN = {'30': 'INT', '31': 'UINT', '32': 'INT', '33': 'UINT', '34': 'UINT', '35': 'INT',
             '36': 'INT', '37': 'INT', '38': 'INT', '39': 'UINT', '43': 'UINT'}
 
@@ -166,7 +161,7 @@ def leer_filas(proyecto, t):
 
 
 def informe(proyecto, lang='es'):
-    """Texto completo del informe. ValueError si no se puede leer el proyecto."""
+    """Full text of the report. ValueError if the project cannot be read."""
     t = T[lang]
     i = 1 if lang == 'es' else 2
     filas = leer_filas(Path(proyecto).expanduser(), t)
