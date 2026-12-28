@@ -17,10 +17,15 @@ Working notes for whoever continues the M5Stack StamPLC support in this fork (br
    router or Wi-Fi. Defaults must work out of the box; options go in the board's `define`
    list in `hals.json` or in the project.
 5. **Never block the PLC scan.** The scan runs on core 1. Anything slow (sensors, network,
-   display, OTA) runs non-blocking or in its own FreeRTOS task on core 0. Do not leave
-   `Serial.print` in the scan path either: with nobody reading the USB port, the writes
-   wait, and the PLC first slows down and then stops (seen with debug prints in the
-   Modbus master: one request every 4 s, then no answer at all once the monitor closed).
+   display, OTA) runs non-blocking or in its own FreeRTOS task on core 0. **Nothing in the
+   scan may wait for something external (USB, network, I2C bus, another task) without a
+   short time limit, even if it normally takes microseconds**; what has no such limit goes
+   to core 0. Seen with debug prints in the Modbus master: with nobody reading the USB port
+   each write waited, one request every 4 s, then no answer at all once the monitor closed.
+   Limits in place: USB writes never wait (`Serial.setTxTimeoutMs(0)` in `hardwareInit()`;
+   the core default is up to 20 × 100 ms per write, `HWCDC.cpp`), each I2C transfer stops
+   after 50 ms (`Wire` default, `Wire.cpp`). Check with `STAMPLC_CYCLE_STATS 1`: `max` and
+   `largos` show any wait.
 6. **Optional hardware costs nothing when absent:** detected automatically when it is safe
    (I2C on PORT.A), or compiled in only when its pin-mapping rows exist (PORT.C, which drives
    a pin high), and always with a `STAMPLC_NO_*` switch (0/1 in `hals.json`) to leave it out.
@@ -206,7 +211,19 @@ compile error). Switches written as `"NAME 0"` (all at 0): `STAMPLC_NO_DISPLAY`,
 
 ## Last state
 
-Last module: first install on a clean Windows 11 PC, and two fixes it showed in
+Last module: no waits in the scan, and Wi-Fi without modem sleep, both in `hardwareInit()`.
+(1) `Serial.setTxTimeoutMs(0)`: the HAL already printed from the scan (I2C read failures,
+`[CICLO]`), and with the cable in and no monitor each print could wait up to about 2 s.
+Tested with `STAMPLC_CYCLE_STATS 1` and the monitor closed: scan 20 ms average, 24-26 ms max,
+buttons and relays at once; the debugger (Connect) works over the same USB. (2)
+`WiFi.setSleep(false)`: the runtime turns modem sleep off only for `BOARD_ESP32` boards with
+the TCP master, and the StamPLC defines no `BOARD_ESP32`, so on Wi-Fi the radio dozed between
+beacons. The core stores the setting before the station starts and applies it at every
+station start (`STA.cpp`). Measured from the PC to the board on Wi-Fi (-70 dBm), 20 pings:
+before 4/118/336 ms (min/avg/max), after 4/9/21 ms; the status page shows an input change in
+about 0.3-0.5 s (one 250 ms refresh plus the answer).
+
+Before that: first install on a clean Windows 11 PC, and two fixes it showed in
 `arduino-dependencies.ts`. (1) No esp32 core: the editor installs board cores only with
 packages, and the StamPLC comes from `hals.json`; the startup check now installs
 `esp32:esp32@3.3.10` (Espressif index URL) when no esp32 core is installed, keeping any

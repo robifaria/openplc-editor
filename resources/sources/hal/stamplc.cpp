@@ -2958,6 +2958,19 @@ static void w5500SoftReset() {
 #endif
 
 void hardwareInit() {
+#if ARDUINO_USB_MODE && ARDUINO_USB_CDC_ON_BOOT
+  // USB (HWCDC): con el cable puesto y nadie leyendo en el PC, cada escritura espera a que
+  // haya sitio hasta 20 x 100 ms (nucleo 3.3.10). Con 0 el texto se descarta en vez de
+  // esperar, y un Serial.print en el ciclo del PLC ya no puede pararlo (regla 5).
+  Serial.setTxTimeoutMs(0);
+#endif
+
+  // Wi-Fi sin ahorro de energia (modem sleep). Con el ahorro, la radio dormita entre balizas y
+  // cada peticion a la placa (pagina web, Modbus, OTA) espera hasta unos 300 ms. Se guarda aqui,
+  // antes de que arranque el Wi-Fi, y el nucleo lo aplica cada vez que arranca la estacion.
+  // La placa va siempre alimentada, asi que el consumo extra no importa.
+  WiFi.setSleep(false);
+
   // Reset de G3: reinicia a la vez el AW9523B, el PI4IOE5V6408 y la pantalla. Lo da el HAL
   // y no la libreria de la pantalla, para que los expansores no dependan de ella. Mismos
   // tiempos que esa libreria: 10 ms en bajo y 64 ms de espera tras soltarlo.
