@@ -37,6 +37,7 @@ This fork of [OpenPLC Editor](https://github.com/Autonomy-Logic/openplc-editor) 
 | Unit ENV-III (temperature, humidity, pressure) on PORT.A, detected automatically, hot-pluggable, together with the Unit ToF | ✅ tested |
 | Modbus TCP master (Remote Devices): reads and writes a slave, over Wi-Fi or Ethernet | ✅ tested |
 | Modbus RTU master over RS485 (Remote Devices) | to test |
+| Ready-made builds: Linux AppImage and Windows installer on the [Releases](https://github.com/robifaria/openplc-editor/releases) page | ✅ tested |
 | CAN, microSD | ❌ not implemented yet |
 
 Inputs and relays were checked with a multimeter on the relay contacts.
@@ -146,8 +147,10 @@ add a short `TON` (30–50 ms) in the program as debounce.
 
 ## Getting started
 
-1. Clone this fork and run the editor from source (see the main [README](README.md)
-   for the prerequisites):
+1. **The quick way:** download a ready-made build from the
+   [Releases](https://github.com/robifaria/openplc-editor/releases) page, an AppImage for
+   Linux or an installer for Windows (see [Windows](#windows)). Or clone this fork and run
+   the editor from source (see the main [README](README.md) for the prerequisites):
 
    ```sh
    git clone https://github.com/robifaria/openplc-editor.git
@@ -156,8 +159,14 @@ add a short `TON` (30–50 ms) in the program as debounce.
    npm run dev
    ```
 
-   On its first start the editor installs the M5GFX display library (pinned to 0.3.1)
-   together with the other Arduino libraries it needs, so it must be online that time.
+   On its first start the editor installs, in the background, the Arduino core of the
+   StamPLC (`esp32:esp32` 3.3.10, a few hundred MB) and the Arduino libraries it needs,
+   with M5GFX pinned to 0.3.1, so it must be online that time. The console shows
+   *Installing Arduino components…* and, a few minutes later, *Arduino components
+   installed.*; a build started meanwhile waits for it. An `esp32:esp32` core that is
+   already installed is kept as it is. Libraries of the same name in the Arduino IDE
+   folder (`Documents/Arduino/libraries`, `~/Arduino/libraries` on Linux) do not replace
+   the pinned ones: the editor installs its own copy and builds with it.
 
 2. Create a project and select **M5Stack StamPLC** in **Device → Configuration**.
 
@@ -246,6 +255,30 @@ add a short `TON` (30–50 ms) in the program as debounce.
    To put an alias in a Location, open its list, **type the alias in the text box** at the top
    and press **Add custom value** with the mouse. Do not pick an entry such as `%IX0.0 (IN1)`:
    that stores the address, and the variable would not follow its row.
+
+## Windows
+
+Tested on Windows 11 (x64) with the installer from the Releases page.
+
+- **Install:** run the `Setup-x64.exe` with a normal double click; it installs for your
+  user only (`AppData\Local\Programs\OpenPLC Editor StamPLC`), so administrator rights are
+  not needed. The installer is not signed: if Windows shows *"Windows protected your PC"*,
+  click **More info**, then **Run anyway**. It has its own name and id, so it installs next
+  to the official OpenPLC Editor instead of replacing it.
+- **Serial port:** the StamPLC appears as **COMx (ESP32 Family Device)** or **COMx
+  (Microsoft)**, with the driver Windows already has; nothing to install. To find the number, open **Device Manager → Ports
+  (COM & LPT)** and unplug and plug the board. A project made on Linux remembers
+  `/dev/ttyACM0`: choose the COM port once in **Device → Configuration**.
+- **First build:** after the components are installed, the first build compiles the whole
+  ESP32 core and takes several minutes (about 5 on an old i5); later builds only rebuild what
+  changed. Windows Defender scanning the build files adds to it.
+- **Data folder:** settings, project history and the Arduino core and libraries are in
+  `%APPDATA%\open-plc-editor`, **the same folder as the official editor**. Uninstalling
+  (Settings → Apps) leaves it in place; delete it by hand only if no OpenPLC Editor is
+  left. Your projects are never touched.
+- **Tools:** the scripts in `tools/stamplc` need Python for Windows; those that use the
+  network (`upload_ota.py`, `set_rtc_time.py`) work the same. The serial monitor is
+  `python -m serial.tools.miniterm COM6 115200` (with your COM number).
 
 ## Modbus TCP over Wi-Fi
 
@@ -910,7 +943,7 @@ value changes the limit). It is for finding what slows the PLC down; leave it at
 |---|---|
 | `src/backend/shared/firmware/hals.json` | Board entry `M5Stack StamPLC` (core `esp32:esp32`, FQBN options `CDCOnBoot=cdc`, `USBMode=hwcdc`, `FlashSize=8M`, `PartitionScheme=default_8MB`); UARTs `Serial` and `Serial1`, RS485 enable pin `Serial1: 46`; network interfaces `Wi-Fi` and `Ethernet`; time zone `STAMPLC_TZ`; automatic Ethernet `MBTCP_WIFI_ETH_AUTO`; W5500 through the ESP32 core's driver `MBETH_ESP_SPI` and its pins |
 | `resources/sources/hal/stamplc.cpp` | Hardware layer over I2C: AW9523B (inputs, relays), PI4IOE5V6408 (buttons, RGB LED), LM75B and INA226 (sensors), RX8130CE (RTC and backup charging, NTP sync over Wi-Fi or Ethernet), DS18B20 on PORT.C, Unit ToF (VL53L0X) and Unit ENV-III (SHT30, QMP6988) on PORT.A detected automatically, ST7789V2 status display (M5GFX) with the RUN/STOP state and a selectable bottom line; secure OTA over Wi-Fi or Ethernet (Wi-Fi password, or `MBTCP_UPLOAD_PWD` on Ethernet projects; own protocol: challenge-response, encrypted transfer, SHA-256 check; only in STOP); status page in the browser over Wi-Fi or Ethernet (HTTP port 80, `/` and `/estado.json`; RUN/STOP, RTC setting, program upload and Wi-Fi network setup with the Wi-Fi password through `/reto`, `/mando`, `/fwinicio`, `POST /firmware` and `/red`; network stored in NVS, A + C rescue at power-up; own access point `StamPLC-XXXX` at 192.168.4.1 with B at power-up or after 5 min without a network, `/redes` scan); RS485 pins of `Serial1`; W5500 on the StamPLC-Bus through the ESP32 core's ETH driver (software reset at start-up, GPIO interrupt service installed from core 0) |
-| `src/backend/shared/packages/arduino-dependencies.ts` | Adds `M5GFX@0.3.1` and `VL53L0X@1.3.1` to the libraries the editor installs at startup |
+| `src/backend/shared/packages/arduino-dependencies.ts` | Adds `M5GFX@0.3.1` and `VL53L0X@1.3.1` to the libraries the editor installs at startup, and the StamPLC core `esp32:esp32` 3.3.10 when no esp32 core is installed (the board comes from `hals.json`, so no package brings it). A pinned library counts as installed only with that version in the editor's own folder: before, any copy of the same name in the Arduino IDE sketchbook was taken for it, and an old M5GFX there (legacy I2C driver) made the firmware abort at start-up with `i2c: CONFLICT! driver_ng is not allowed to be used with this old driver` |
 | `resources/sources/Baremetal/modbus_tcp.h` | Board option `MBTCP_WIFI_ETH_AUTO`: builds Wi-Fi and the WIZnet Ethernet library together (generic boards only), or Wi-Fi and the ESP32 core's ETH driver with `MBETH_ESP_SPI` |
 | `resources/sources/Baremetal/modbus_tcp.cpp` | With `MBETH_ESP_SPI` and Ethernet: the SPI module (W5500) through the ESP32 core's ETH driver (no INT pin, shared Arduino SPI bus), and the same Modbus server as the ESP32 boards with their own Ethernet. With `MBTCP_WIFI_ETH_AUTO`: at start-up use the SPI Ethernet module if it has a cable, otherwise Wi-Fi; the Modbus TCP server listens on the one chosen. With `MBETH_ESP_SPI` the module goes through the ETH driver (stopped if Wi-Fi is used) and one `WiFiServer` listens on either network. Fix for any ESP32 board with an SPI Ethernet module: with no MAC in the project, use one derived from the chip's factory MAC instead of an invalid one (with which DHCP never answers). Weak hook `mbtcp_wifi_begin_override()`: a board can start Wi-Fi with a network it stores itself (the StamPLC's web page); other boards keep the compiled network |
 | `tools/stamplc/set_network.py` | Sets the project's network (Wi-Fi or Ethernet, DHCP or fixed address, upload password on Ethernet) in `devices/configuration.json` |
@@ -929,6 +962,7 @@ value changes the limit). It is for finding what slows the PLC down; leave it at
 - Arduino core `esp32:esp32` 3.3.10
 - M5GFX 0.3.1
 - Fedora Linux 45 (x64)
+- Windows 11 x64 (installer from the Releases page)
 
 ## License
 

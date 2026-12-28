@@ -37,7 +37,7 @@ committed. Tools meant for users go in `tools/stamplc/` and are committed.
 |---|---|
 | `resources/sources/hal/stamplc.cpp` | Nothing: the editor copies it at every compile |
 | `src/backend/shared/firmware/hals.json` | Restart `npm run dev` (it is bundled at start) |
-| Library list (`arduino-dependencies.ts`) | Installed at editor start; meanwhile `arduino-cli lib install Name@ver` |
+| Library list (`arduino-dependencies.ts`) | Installed at editor start (and the esp32 core 3.3.10 when missing); meanwhile `arduino-cli lib install Name@ver` |
 
 Upload: from the editor over USB, or over the network (Wi-Fi or Ethernet) with
 `tools/stamplc/upload_ota.py IP PROJECT`
@@ -206,7 +206,26 @@ compile error). Switches written as `"NAME 0"` (all at 0): `STAMPLC_NO_DISPLAY`,
 
 ## Last state
 
-Last module: Modbus TCP master (Remote Devices) and the board capabilities. The editor did
+Last module: first install on a clean Windows 11 PC, and two fixes it showed in
+`arduino-dependencies.ts`. (1) No esp32 core: the editor installs board cores only with
+packages, and the StamPLC comes from `hals.json`; the startup check now installs
+`esp32:esp32@3.3.10` (Espressif index URL) when no esp32 core is installed, keeping any
+installed version. (2) Firmware aborting at start-up (`i2c: CONFLICT! driver_ng is not
+allowed to be used with this old driver`): the startup check counted a library as present by
+name, also in the Arduino IDE sketchbook (`ide`), so an old M5GFX there stood in for
+`M5GFX@0.3.1`, which was never installed, and the build used the old one. A pinned
+`Name@version` now counts only with that version in the editor's folder (`user`). Tests in
+`arduino-dependencies.test.ts` (26 pass). Tested on Windows with a build from a test branch
+(tag `stamplc-v1-prueba3`): no esp32 core, no editor M5GFX and M5GFX 0.1.17 in
+`Documents\Arduino\libraries`; the editor installed the core and M5GFX 0.3.1 in about
+5 minutes, the build waited for it, used `…\arduino\user\libraries\M5GFX` 0.3.1 (the
+sketchbook copy listed as not used) and the board started in RUN. Also seen there: the COM
+port is `COMx (ESP32 Family Device)` or `COMx (Microsoft)` with no driver, and the editor
+connects to the running firmware over it (`Disconnect`, GPLv3); the Board Package Manager is not in the Windows
+File menu (upstream, `menu.ts`); the data folder `%APPDATA%\open-plc-editor` is shared with
+the official editor.
+
+Before that: Modbus TCP master (Remote Devices) and the board capabilities. The editor did
 not forward the `capabilities` of `hals.json` boards to its screens
 (`getAvailableBoards` in `hardware-module.ts`, `BoardInfoSchema` in `types.ts`), so the
 Remote Device form used the compiler preset and offered RTU only. Now they are forwarded
