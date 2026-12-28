@@ -207,11 +207,22 @@ compile error). Switches written as `"NAME 0"` (all at 0): `STAMPLC_NO_DISPLAY`,
 
 ## Pending
 
-- Modbus master over RS485, CAN, microSD.
+- CAN, microSD.
 
 ## Last state
 
-Last module: no waits in the scan, and Wi-Fi without modem sleep, both in `hardwareInit()`.
+Last module: Modbus RTU master over RS485, tested on the board; no code change. Remote
+device on RTU (Serial1 = PWR-485, RX G39, TX G0, DE G46), 38400 8N1, slave ID 1, timeout
+1000 ms, same IO groups as the TCP test. The Modbus server of the test project was on
+"Modbus RTU and TCP" on Serial1 at 9600: it had to go to TCP only, since master and server
+cannot share the bus. Slave: CoreS3 with `emelianov/modbus-esp8266` (`ModbusRTU` on
+`Serial1`, RX G18, TX G17 on PORT.C), TTL-RS485 module with automatic direction powered at
+3.3 V from an external supply with common GND, A to A and B to B; the display is drawn by a
+task on core 0 from a copy of the values, and `loop()` serves only Modbus and touch. 22
+requests per second (two groups at 100 ms, two at 1000 ms), last answer 30-40 ms old, inputs
+and outputs both ways at once.
+
+Before that: no waits in the scan, and Wi-Fi without modem sleep, both in `hardwareInit()`.
 (1) `Serial.setTxTimeoutMs(0)`: the HAL already printed from the scan (I2C read failures,
 `[CICLO]`), and with the cable in and no monitor each print could wait up to about 2 s.
 Tested with `STAMPLC_CYCLE_STATS 1` and the monitor closed: scan 20 ms average, 24-26 ms max,

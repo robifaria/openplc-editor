@@ -36,7 +36,7 @@ This fork of [OpenPLC Editor](https://github.com/Autonomy-Logic/openplc-editor) 
 | Display bottom line selectable from the program or Modbus (`%QW2`) | ✅ tested |
 | Unit ENV-III (temperature, humidity, pressure) on PORT.A, detected automatically, hot-pluggable, together with the Unit ToF | ✅ tested |
 | Modbus TCP master (Remote Devices): reads and writes a slave, over Wi-Fi or Ethernet | ✅ tested |
-| Modbus RTU master over RS485 (Remote Devices) | to test |
+| Modbus RTU master over RS485 (Remote Devices) | ✅ tested |
 | Ready-made builds: Linux AppImage and Windows installer on the [Releases](https://github.com/robifaria/openplc-editor/releases) page | ✅ tested |
 | CAN, microSD | ❌ not implemented yet |
 
@@ -796,6 +796,27 @@ label.
 Hardware notes: RX is G39, TX is G0 and the driver enable is G46, switched by the firmware
 (`MBSERIAL_TXPIN`). G0 is also the BOOT pin; in our tests the board started and was
 programmed normally with the bus connected.
+
+### Modbus RTU master
+
+The StamPLC can also be the **master** on the RS485 bus and read and write RTU slaves, the
+same way as over TCP (see [Modbus TCP master](#modbus-tcp-master-remote-devices)).
+Tested with an M5Stack CoreS3 as the slave, through a TTL-RS485 module with automatic
+direction (no DE pin) powered at 3.3 V, at 38400 baud.
+
+1. **+ → Remote Device**. Set **Transport** to **RTU (Serial)**, **Serial Port** to
+   **Serial1**, and the **Baud Rate**, **Parity**, **Data Bits** and **Stop Bits** of the
+   slave, plus its **Slave ID**. The IO groups work as over TCP.
+2. **Serial1 is used by one side only.** If the Modbus server is on **Modbus RTU and TCP**
+   or RTU, set it to **Modbus TCP**: the board cannot be master and slave on the same bus.
+3. Wire the bus as above: A with A, B with B, GND with GND, and pin 2 (+) free.
+
+Measured with two groups at 100 ms and two at 1000 ms: 22 requests per second, the last
+answer a few tens of milliseconds old, and changes appear on the other side at once.
+
+**Slave on a 3.3 V board:** a TTL-RS485 module powered at 5 V can send 5 V to the RX pin
+of an ESP32, which takes 3.3 V only. Power it at 3.3 V if its chip allows it (MAX3485,
+SP3485; a MAX485 is made for 5 V), or at 5 V with a voltage divider on its RO/TXD output.
 
 ## Setting the RTC
 
