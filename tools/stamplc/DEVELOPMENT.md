@@ -211,7 +211,14 @@ compile error). Switches written as `"NAME 0"` (all at 0): `STAMPLC_NO_DISPLAY`,
 
 ## Last state
 
-Last module: English everywhere, stage 1: status page, display, USB messages and the
+Last module: English everywhere, stage 2: default pin aliases in English in `set_pins.py`
+(`RELAY1`…`RELAY4`, `LED_RED`/`GREEN`/`BLUE`, `DISPLAY_OFF`, `RTC_BATT_LOW`, `BOARD_TEMP`,
+`CURRENT_MA`, `TIME_HHMM`, `WEEKDAY`, `DISPLAY_PAGE`). `set_pins.py` keeps the aliases a
+project already has (by pin number), so existing projects keep theirs. The network tools
+(`set_network.py`, `upload_ota.py`, `set_rtc_time.py`) were already in English; `set_pins`
+and `list_io` keep `--lang es|en`. Tested on a copy of a project with its aliases removed.
+
+Before that: English everywhere, stage 1: status page, display, USB messages and the
 pin-mapping build errors of `stamplc.cpp`, only text for people. Internal names stay (URLs
 such as `/estado.json`, `/mando`, JSON keys and error codes such as `clave`, `ocupado`), so
 the tools keep working. The page uses a decimal point and English day names; the browser's
