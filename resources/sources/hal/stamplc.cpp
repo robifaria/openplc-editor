@@ -226,15 +226,15 @@ constexpr bool stamplcRowOk(int row, int basic) { return row < 0 || row >= basic
 static_assert(stamplcRowOk(ROW_DS_OK, STAMPLC_BASIC_DIN_ROWS) &&
               stamplcRowOk(ROW_TOF_OK, STAMPLC_BASIC_DIN_ROWS) &&
               stamplcRowOk(ROW_ENV_OK, STAMPLC_BASIC_DIN_ROWS),
-              "StamPLC pin mapping: faltan filas basicas de Digital Input (pines 0..7 y 20..25) "
-              "o una fila opcional (26, 27, 28) esta antes que ellas");
+              "StamPLC pin mapping: basic Digital Input rows are missing (pins 0..7 and 20..25) "
+              "or an optional row (26, 27, 28) comes before them");
 static_assert(stamplcRowOk(ROW_DS_TEMP, STAMPLC_BASIC_AIN_ROWS) &&
               stamplcRowOk(ROW_TOF_MM, STAMPLC_BASIC_AIN_ROWS) &&
               stamplcRowOk(ROW_ENV_TEMP, STAMPLC_BASIC_AIN_ROWS) &&
               stamplcRowOk(ROW_ENV_HUM, STAMPLC_BASIC_AIN_ROWS) &&
               stamplcRowOk(ROW_ENV_PRES, STAMPLC_BASIC_AIN_ROWS),
-              "StamPLC pin mapping: faltan filas basicas de Analog Input (pines 30..35) "
-              "o una fila opcional (36, 37, 38, 39, 43) esta antes que ellas");
+              "StamPLC pin mapping: basic Analog Input rows are missing (pins 30..35) "
+              "or an optional row (36, 37, 38, 39, 43) comes before them");
 // --- AW9523B (entradas optoacopladas y relés) ---
 constexpr uint8_t REG_INPUT_P0    = 0x00;
 constexpr uint8_t REG_INPUT_P1    = 0x01;
@@ -368,7 +368,7 @@ void updateRelays() {
     g_aw9523_ok = true;
   } else {
     g_aw9523_ok = false;
-    Serial.println("[HAL:StamPLC] Fallo de escritura I2C en REG_OUTPUT_P0");
+    Serial.println("[HAL:StamPLC] I2C write failed on REG_OUTPUT_P0");
   }
 }
 
@@ -394,7 +394,7 @@ void updateLed() {
     g_pi_out_cache = next;
   } else {
     g_pi4ioe_ok = false;
-    Serial.println("[HAL:StamPLC] Fallo de escritura I2C en LED RGB");
+    Serial.println("[HAL:StamPLC] I2C write failed on the RGB LED");
   }
 }
 // --- Sensores: LM75B (temperatura de la placa) e INA226 (tension/corriente) ---
@@ -451,7 +451,7 @@ uint8_t binToBcd(uint8_t v) { return static_cast<uint8_t>(((v / 10) << 4) | (v %
 void rtcInit() {
   uint8_t ctrl1 = 0;
   if (!i2cReadReg(RX8130_ADDR, RX8130_REG_CTRL1, ctrl1)) {
-    Serial.println("[HAL:StamPLC] RTC RX8130CE no responde en 0x32");
+    Serial.println("[HAL:StamPLC] RTC RX8130CE does not answer at 0x32");
     return;
   }
   const uint8_t want = static_cast<uint8_t>(ctrl1 | RX8130_CTRL1_INIEN | RX8130_CTRL1_CHGEN);
@@ -515,7 +515,7 @@ void civilFromDays(int32_t z, int32_t &y, uint32_t &m, uint32_t &d) {
 bool rtcWrite(int32_t year, uint32_t month, uint32_t day, uint8_t wday0,
               uint32_t hour, uint32_t minute, uint32_t second) {
   if (year < 2000 || year > 2099) {
-    Serial.println("[HAL:StamPLC] Hora fuera de rango (2000-2099): no se graba el RTC");
+    Serial.println("[HAL:StamPLC] Time out of range (2000-2099): RTC not written");
     return false;
   }
   Wire.beginTransmission(RX8130_ADDR);
@@ -528,7 +528,7 @@ bool rtcWrite(int32_t year, uint32_t month, uint32_t day, uint8_t wday0,
   Wire.write(binToBcd(static_cast<uint8_t>(month)));
   Wire.write(binToBcd(static_cast<uint8_t>(year - 2000)));
   if (Wire.endTransmission(true) != 0) {
-    Serial.println("[HAL:StamPLC] Fallo de escritura I2C en el RTC");
+    Serial.println("[HAL:StamPLC] I2C write failed on the RTC");
     return false;
   }
   uint8_t flag = 0;
@@ -1069,7 +1069,7 @@ M5Canvas *g_canvas = nullptr;
 bool g_display_ok = false;
 
 void drawStatus(LovyanGFX &g) {
-  static const char *const kDays[8] = {"---", "Lun", "Mar", "Mie", "Jue", "Vie", "Sab", "Dom"};
+  static const char *const kDays[8] = {"---", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"};
   const int w = g.width();
   char buf[32];
 
@@ -1109,7 +1109,7 @@ void drawStatus(LovyanGFX &g) {
   const bool ap        = false;
 #endif
   const char *net_name = eth ? "Eth" : ((ap && !connected) ? "AP" : "Wi-Fi");
-  const char *no_net   = eth ? "Sin cable" : "Sin red";
+  const char *no_net   = eth ? "No cable" : "No network";
   const uint16_t dot   = connected ? COL_GREEN : (wifi_off ? COL_GREY : COL_ORANGE);
   g.setTextDatum(lgfx::textdatum_t::middle_right);
   g.drawString(net_name, w - 18, 10);
@@ -1124,7 +1124,7 @@ void drawStatus(LovyanGFX &g) {
   } else if (ap) {  // sin red pero con Wi-Fi propio: su direccion
     g.drawString(WiFi.softAPIP().toString().c_str(), 4, 31);
   } else {
-    g.drawString(wifi_off ? no_net : "Conectando...", 4, 31);
+    g.drawString(wifi_off ? no_net : "Connecting...", 4, 31);
   }
 
   // Estado del PLC a la derecha de la IP: RUN (verde), STOP (rojo) u OTA nn% (naranja)
@@ -1210,11 +1210,11 @@ void drawStatus(LovyanGFX &g) {
   g.setTextColor(COL_WHITE, COL_BLACK);
   g.setTextDatum(lgfx::textdatum_t::middle_left);
   if (page == PAGE_DS) {
-    g.drawString("Sonda", 4, 118);
+    g.drawString("Probe", 4, 118);
     if (!g_ds_enabled) {
-      g.drawString("no activada", 92, 118);
+      g.drawString("not enabled", 92, 118);
     } else if (!g_ds_ok) {
-      g.drawString("sin lectura", 92, 118);
+      g.drawString("no reading", 92, 118);
     } else {
       const int t = g_ds_temp_dc;
       const int ta = t < 0 ? -t : t;
@@ -1225,24 +1225,24 @@ void drawStatus(LovyanGFX &g) {
       g.drawString("C", 92 + tw + 8, 118);
     }
   } else if (page == PAGE_TOF) {
-    g.drawString("Distancia", 4, 118);
+    g.drawString("Distance", 4, 118);
 #if defined(STAMPLC_TOF)
     if (!g_tof_present) {
-      g.drawString("no conectado", 100, 118);
+      g.drawString("not connected", 100, 118);
     } else if (!g_tof_ok) {
-      g.drawString("sin medida", 100, 118);
+      g.drawString("no reading", 100, 118);
     } else {
       snprintf(buf, sizeof(buf), "%d mm", static_cast<int>(g_tof_mm));
       g.drawString(buf, 100, 118);
     }
 #else
-    g.drawString("no activada", 100, 118);
+    g.drawString("not enabled", 100, 118);
 #endif
   } else if (page == PAGE_ENV) {
 #if defined(STAMPLC_ENV3)
     if (!g_env_ok) {
-      g.drawString("Ambiente", 4, 118);
-      g.drawString("no conectado", 100, 118);
+      g.drawString("Ambient", 4, 118);
+      g.drawString("not connected", 100, 118);
     } else {
       // Temperatura, humedad y presion
       const int t = g_env_temp_dc;
@@ -1259,8 +1259,8 @@ void drawStatus(LovyanGFX &g) {
       g.drawString(buf, 160, 118);
     }
 #else
-    g.drawString("Ambiente", 4, 118);
-    g.drawString("no activado", 100, 118);
+    g.drawString("Ambient", 4, 118);
+    g.drawString("not enabled", 100, 118);
 #endif
   } else {
     // Placa: temperatura, tension de alimentacion, corriente del conector IO
@@ -1318,12 +1318,12 @@ void displayInit() {
 
   g_display_ok = g_display.init();
   if (!g_display_ok) {
-    Serial.println("[HAL:StamPLC] Error inicializando la pantalla");
+    Serial.println("[HAL:StamPLC] Display init failed");
     return;
   }
   if (g_display.width() < g_display.height()) g_display.setRotation(1);
   g_display.fillScreen(COL_BLACK);
-  Serial.printf("[HAL:StamPLC] Pantalla %dx%d\n", g_display.width(), g_display.height());
+  Serial.printf("[HAL:StamPLC] Display %dx%d\n", g_display.width(), g_display.height());
 
   g_canvas = new M5Canvas(&g_display);
   g_canvas->setPsram(false);
@@ -1331,7 +1331,7 @@ void displayInit() {
   if (g_canvas->createSprite(g_display.width(), g_display.height()) == nullptr) {
     delete g_canvas;
     g_canvas = nullptr;  // sin memoria para el buffer: se dibuja directo (con parpadeo)
-    Serial.println("[HAL:StamPLC] Pantalla sin buffer");
+    Serial.println("[HAL:StamPLC] Display without buffer");
   }
 }
 
@@ -1723,7 +1723,7 @@ constexpr uint32_t WEB_REQ_TIMEOUT_MS = 1000;
 // WEB_PAGE_B), sin copiarla entera en memoria
 #if defined(STAMPLC_WEB)
 const char WEB_PAGE_A[] = R"HTML(<!DOCTYPE html>
-<html lang="es"><head><meta charset="utf-8">
+<html lang="en"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <link rel="icon" href="data:,">
 <title>StamPLC</title>
@@ -1765,56 +1765,57 @@ nav button.on{background:#262626;color:#fff;box-shadow:inset 0 -3px 0 #1565c0}
 @media(max-width:420px){main{padding:4px 8px}nav{padding:6px 8px 0}section{padding:8px 10px;margin:8px 0}.b{padding:8px 12px}.dot{width:30px;height:30px}.row{gap:6px}}
 </style></head><body>
 <header><h1>StamPLC</h1><span id="st" class="st">...</span></header>
-<p id="err">Sin respuesta de la placa</p>
-<nav><button id="t_est" onclick="tab('est')">Estado</button><button id="t_ctl" onclick="tab('ctl')">Control</button><button id="t_red" onclick="tab('red')">Red Wi-Fi</button></nav>
+<p id="err">No answer from the board</p>
+<nav><button id="t_est" onclick="tab('est')">Status</button><button id="t_ctl" onclick="tab('ctl')">Control</button><button id="t_red" onclick="tab('red')">Wi-Fi network</button></nav>
 <main>
 <div class="pane" id="p_est">
-<section><h2>Entradas</h2><div class="row" id="in"></div></section>
-<section><h2>Rel&eacute;s</h2><div class="row" id="out"></div></section>
-<section><h2>Botones</h2><div class="row" id="btn"></div></section>
-<section><h2>Placa</h2><table>
-<tr><td>Temperatura</td><td id="temp"></td></tr>
-<tr><td>Alimentaci&oacute;n</td><td id="vin"></td></tr>
-<tr><td>Corriente conector IO</td><td id="cur"></td></tr>
-<tr><td>Hora (RTC)</td><td id="hora"></td></tr>
-<tr><td>Red</td><td id="net"></td></tr>
-<tr><td>Encendida hace</td><td id="up"></td></tr>
+<section><h2>Inputs</h2><div class="row" id="in"></div></section>
+<section><h2>Relays</h2><div class="row" id="out"></div></section>
+<section><h2>Buttons</h2><div class="row" id="btn"></div></section>
+<section><h2>Board</h2><table>
+<tr><td>Temperature</td><td id="temp"></td></tr>
+<tr><td>Supply</td><td id="vin"></td></tr>
+<tr><td>IO connector current</td><td id="cur"></td></tr>
+<tr><td>Time (RTC)</td><td id="hora"></td></tr>
+<tr><td>Network</td><td id="net"></td></tr>
+<tr><td>Uptime</td><td id="up"></td></tr>
 </table></section>
-<section><h2>Sensores</h2><table>
-<tr><td>Sonda DS18B20</td><td id="ds"></td></tr>
-<tr><td>Distancia (ToF)</td><td id="tof"></td></tr>
-<tr><td>Ambiente (ENV-III)</td><td id="env"></td></tr>
+<section><h2>Sensors</h2><table>
+<tr><td>DS18B20 probe</td><td id="ds"></td></tr>
+<tr><td>Distance (ToF)</td><td id="tof"></td></tr>
+<tr><td>Environment (ENV-III)</td><td id="env"></td></tr>
 </table></section>
 </div>
 <div class="pane" id="p_ctl">
 <section><h2>Control</h2><div class="row">
-<input id="pw" type="password" placeholder="Contrase&ntilde;a del Wi-Fi" autocomplete="current-password">
+<input id="pw" type="password" placeholder="Wi-Fi password" autocomplete="current-password">
 <button class="b RUN" onclick="cmd('run')">RUN</button><button class="b STOP" onclick="cmd('stop')">STOP</button>
-<button class="b HORA" onclick="cmd('hora')">Poner en hora</button>
+<button class="b HORA" onclick="cmd('hora')">Set time</button>
 </div>
-<div class="row" style="margin-top:10px"><input id="fw" type="file" accept=".bin">
-<button class="b HORA" onclick="fwup()">Subir programa</button></div>
+<div class="row" style="margin-top:10px"><label class="b" style="background:#555"><input id="fw" type="file" accept=".bin" style="display:none" onchange="document.getElementById('fwn').textContent=this.files[0]?this.files[0].name:'No file chosen'">Choose file</label>
+<span id="fwn" class="off" style="flex:1;align-self:center;overflow:hidden;text-overflow:ellipsis">No file chosen</span>
+<button class="b HORA" onclick="fwup()">Upload program</button></div>
 <p id="msg" class="off"></p></section>
 </div>
 <div class="pane" id="p_red">
-<section id="wifisec"><h2>Red Wi-Fi</h2><table><tr><td>Origen</td><td id="netsrc"></td></tr></table>
+<section id="wifisec"><h2>Wi-Fi network</h2><table><tr><td>Source</td><td id="netsrc"></td></tr></table>
 <div class="grid">
-<label>Red (SSID)<input id="nssid"></label>
-<label>Contrase&ntilde;a del Wi-Fi<input id="npw" type="password" placeholder="vac&iacute;a = la actual" autocomplete="new-password"></label>
-<label class="chk"><input id="ndhcp" type="checkbox" onchange="dh()"> IP autom&aacute;tica (DHCP)</label>
+<label>Network (SSID)<input id="nssid"></label>
+<label>Wi-Fi password<input id="npw" type="password" placeholder="empty = keep current" autocomplete="new-password"></label>
+<label class="chk"><input id="ndhcp" type="checkbox" onchange="dh()"> Automatic IP (DHCP)</label>
 <label>IP<input id="nip"></label>
-<label>Puerta de enlace<input id="ngw"></label>
-<label>M&aacute;scara<input id="nmk"></label>
+<label>Gateway<input id="ngw"></label>
+<label>Subnet mask<input id="nmk"></label>
 <label>DNS<input id="ndn"></label>
 </div>
-<div class="row" style="margin-top:8px"><button class="b HORA" onclick="netsave()">Guardar red</button>
-<button class="b STOP" onclick="netproj()">Volver a la red del proyecto</button>
-<button class="b" style="background:#555" onclick="scan()">Buscar redes</button></div>
+<div class="row" style="margin-top:8px"><button class="b HORA" onclick="netsave()">Save network</button>
+<button class="b STOP" onclick="netproj()">Back to the project network</button>
+<button class="b" style="background:#555" onclick="scan()">Scan networks</button></div>
 <p id="nmsg" class="off"></p><div class="row" id="nlist"></div>
-<p class="off">Con el PLC en STOP. La contrase&ntilde;a de la placa (Control) sigue siendo la del Wi-Fi del proyecto.
-Rescate: A y C pulsados al encender, hasta que el LED se ponga rojo, vuelven a la red del proyecto.
-B pulsado al encender, hasta que el LED se ponga azul (o 5 minutos sin red), crea el Wi-Fi propio
-StamPLC-XXXX: con&eacute;ctate a &eacute;l con la contrase&ntilde;a de la placa y abre http://192.168.4.1/</p></section>
+<p class="off">With the PLC in STOP. The board password (Control) is still the Wi-Fi password of the project.
+Rescue: hold A and C at power-on, until the LED turns red, to go back to the project network.
+Hold B at power-on, until the LED turns blue (or after 5 minutes without network), to start the board's own Wi-Fi
+StamPLC-XXXX: connect to it with the board password and open http://192.168.4.1/</p></section>
 </div>
 </main>
 <script>
@@ -1825,9 +1826,9 @@ function tab(t){if(t==="red"&&NORED)t="est";if(!document.getElementById("p_"+t))
  try{localStorage.setItem("stamplc_tab",t)}catch(e){}}
 function nored(){if(NORED)return;NORED=true;document.getElementById("t_red").style.display="none";if(TAB==="red")tab("est")}
 function dh(){const off=document.getElementById("ndhcp").checked;["nip","ngw","nmk","ndn"].forEach(x=>document.getElementById(x).disabled=off)}
-const D=["","lun","mar","mi&eacute;","jue","vie","s&aacute;b","dom"];
+const D=["","Mon","Tue","Wed","Thu","Fri","Sat","Sun"];
 function dots(id,cls,n,bits,lab){let h="";for(let i=0;i<n;i++)h+='<div class="dot '+cls+((bits>>i)&1?" on":"")+'">'+(lab?lab[i]:i+1)+'</div>';document.getElementById(id).innerHTML=h}
-function dec(v,u){return (v<0?"-":"")+Math.floor(Math.abs(v)/10)+","+Math.abs(v)%10+" "+u}
+function dec(v,u){return (v<0?"-":"")+Math.floor(Math.abs(v)/10)+"."+Math.abs(v)%10+" "+u}
 function set(id,t){document.getElementById(id).innerHTML=t}
 function off(t){return '<span class="off">'+t+'</span>'}
 function up(s){const d=Math.floor(s/86400),h=Math.floor(s%86400/3600),m=Math.floor(s%3600/60);return (d?d+" d ":"")+h+" h "+m+" min"}
@@ -1838,15 +1839,15 @@ async function tick(){
   const st=document.getElementById("st");
   if(j.ota>=0){st.textContent="OTA "+j.ota+"%";st.className="st OTA"}else{st.textContent=j.run?"RUN":"STOP";st.className="st "+(j.run?"RUN":"STOP")}
   dots("in","in",8,j.in);dots("out","out",4,j.out);dots("btn","btn",3,j.btn,["A","B","C"]);
-  set("temp",dec(j.temp,"&deg;C"));set("vin",(j.vin/1000).toFixed(2).replace(".",",")+" V");set("cur",j.cur+" mA");
-  set("hora",j.rtc?String(Math.floor(j.hhmm/100)).padStart(2,"0")+":"+String(j.hhmm%100).padStart(2,"0")+" "+(D[j.wday]||""):off("sin hora"));
-  if(j.eth){nored();if(j.eth===1)document.getElementById("pw").placeholder="Contrase\u00f1a de subida"}
-  set("net",j.eth?j.ip+" (Ethernet)":(j.sta===0&&j.ap?"Wi-Fi propio "+j.ap+" \u00b7 ":"")+j.ip+(j.sta===0?"":" ("+j.rssi+" dBm)")+(j.sta&&j.ap?" \u00b7 y Wi-Fi propio "+j.ap:""));set("up",up(j.up));
-  if(j.ssid!==undefined){set("netsrc",["Proyecto","Guardada desde la web","En prueba (sin confirmar)"][j.red]||"");
+  set("temp",dec(j.temp,"&deg;C"));set("vin",(j.vin/1000).toFixed(2)+" V");set("cur",j.cur+" mA");
+  set("hora",j.rtc?String(Math.floor(j.hhmm/100)).padStart(2,"0")+":"+String(j.hhmm%100).padStart(2,"0")+" "+(D[j.wday]||""):off("no time"));
+  if(j.eth){nored();if(j.eth===1)document.getElementById("pw").placeholder="Upload password"}
+  set("net",j.eth?j.ip+" (Ethernet)":(j.sta===0&&j.ap?"Own Wi-Fi "+j.ap+" \u00b7 ":"")+j.ip+(j.sta===0?"":" ("+j.rssi+" dBm)")+(j.sta&&j.ap?" \u00b7 and own Wi-Fi "+j.ap:""));set("up",up(j.up));
+  if(j.ssid!==undefined){set("netsrc",["Project","Saved from the web page","On trial (not confirmed)"][j.red]||"");
    if(!NETF){NETF=1;const g=x=>document.getElementById(x);g("nssid").value=j.ssid;g("ndhcp").checked=!!j.dhcp;g("nip").value=j.ip;g("ngw").value=j.gw;g("nmk").value=j.mk;g("ndn").value=j.dn;dh()}}
-  set("ds",!j.ds.on?off("no activada"):j.ds.ok?dec(j.ds.t,"&deg;C"):off("sin lectura"));
-  set("tof",!j.tof.on?off("no activada"):j.tof.ok?j.tof.mm+" mm":off("sin medida"));
-  set("env",!j.env.on?off("no activado"):j.env.ok?dec(j.env.t,"&deg;C")+" &middot; "+dec(j.env.h,"%")+" &middot; "+Math.round(j.env.p/10)+" hPa":off("no conectado"));
+  set("ds",!j.ds.on?off("not enabled"):j.ds.ok?dec(j.ds.t,"&deg;C"):off("no reading"));
+  set("tof",!j.tof.on?off("not enabled"):j.tof.ok?j.tof.mm+" mm":off("no reading"));
+  set("env",!j.env.on?off("not enabled"):j.env.ok?dec(j.env.t,"&deg;C")+" &middot; "+dec(j.env.h,"%")+" &middot; "+Math.round(j.env.p/10)+" hPa":off("not connected"));
  }catch(e){document.getElementById("err").style.display="block"}
 }
 )HTML";
@@ -1865,45 +1866,45 @@ function hmac(k,m){if(k.length>64)k=sha(k);const b=new Uint8Array(64);b.set(k);c
 function pbkdf2(p,s,n){let u=hmac(p,cat(s,new Uint8Array([0,0,0,1])));const r=u.slice();for(let i=1;i<n;i++){u=hmac(p,u);for(let j=0;j<32;j++)r[j]^=u[j]}return r}
 const enc=t=>new TextEncoder().encode(t),hx=b=>Array.from(b,x=>x.toString(16).padStart(2,"0")).join(""),uh=t=>new Uint8Array(t.match(/../g).map(x=>parseInt(x,16)));
 let KEY=null,KS="";
-const ERR={run:"Pon el PLC en STOP primero",datos:"Datos de red no v\u00e1lidos",ocupado:"Ya hay una subida en marcha",tamano:"El archivo no cabe o no es v\u00e1lido",sesion:"Sesi\u00f3n de subida caducada, repite",hash:"El programa lleg\u00f3 da\u00f1ado: no se ha cambiado nada",flash:"Error al grabar: no se ha cambiado nada",tiempo:"La subida se cort\u00f3: no se ha cambiado nada",clave:"Contrase\u00f1a incorrecta",bloqueado:"Bloqueado 1 minuto por intentos fallidos",reto:"Reto caducado, vuelve a pulsar",orden:"Orden no v\u00e1lida",nodisp:"Control no disponible (sin contrase\u00f1a de Wi-Fi)",espera:"La placa est\u00e1 preparando su clave: repite en unos segundos"};
+const ERR={run:"Put the PLC in STOP first",datos:"Invalid network data",ocupado:"An upload is already in progress",tamano:"The file does not fit or is not valid",sesion:"Upload session expired, try again",hash:"The program arrived damaged: nothing was changed",flash:"Write error: nothing was changed",tiempo:"The upload was cut off: nothing was changed",clave:"Wrong password",bloqueado:"Locked for 1 minute after failed attempts",reto:"Challenge expired, press again",orden:"Invalid command",nodisp:"Control not available (no Wi-Fi password)",espera:"The board is preparing its key: try again in a few seconds"};
 async function cmd(c){
  const m=document.getElementById("msg");
- if(c==="stop"&&!confirm("\u00bfParar el PLC? Todas las salidas se apagan."))return;
+ if(c==="stop"&&!confirm("Stop the PLC? All outputs turn off."))return;
  try{
   const r=await(await fetch("/reto",{cache:"no-store"})).json();
   if(!r.ctrl){m.textContent=ERR.nodisp;return}
   const pw=document.getElementById("pw").value;
   if(!KEY||KS!==pw+r.sal){
-   if(!pw){m.textContent="Escribe la contrase\u00f1a";return}
-   m.textContent="Calculando clave...";await new Promise(x=>setTimeout(x,30));
+   if(!pw){m.textContent="Type the password";return}
+   m.textContent="Computing key...";await new Promise(x=>setTimeout(x,30));
    KEY=pbkdf2(enc(pw),uh(r.sal),10000);KS=pw+r.sal}
   let v="",o=c;
   if(c==="hora"){const d=new Date();v=String(Math.floor((Date.UTC(d.getFullYear(),d.getMonth(),d.getDate(),d.getHours(),d.getMinutes(),d.getSeconds())-946684800000)/1000));o=c+":"+v}
   const t=hmac(KEY,cat(enc("WEB"),uh(r.n),enc(o)));
   const a=await(await fetch("/mando?c="+c+(v?"&v="+v:"")+"&n="+r.n+"&t="+hx(t),{cache:"no-store"})).json();
-  if(a.ok){m.textContent=c==="run"?"PLC en RUN":c==="stop"?"PLC en STOP":"Hora puesta: "+new Date().toLocaleTimeString("es-ES",{hour:"2-digit",minute:"2-digit"})}else{m.textContent=ERR[a.e]||"Error";if(a.e==="clave")KEY=null}
+  if(a.ok){m.textContent=c==="run"?"PLC in RUN":c==="stop"?"PLC in STOP":"Time set: "+new Date().toLocaleTimeString([],{hour:"2-digit",minute:"2-digit"})}else{m.textContent=ERR[a.e]||"Error";if(a.e==="clave")KEY=null}
   if(typeof tick==="function")tick();
- }catch(e){m.textContent="Sin respuesta de la placa"}
+ }catch(e){m.textContent="No answer from the board"}
 }
 function be32(n){return new Uint8Array([n>>>24,n>>>16&255,n>>>8&255,n&255])}
 async function key(r,m){
  const pw=document.getElementById("pw").value;
  if(!KEY||KS!==pw+r.sal){
   if(!pw)throw "nopw";
-  (m||document.getElementById("msg")).textContent="Calculando clave...";await new Promise(x=>setTimeout(x,30));
+  (m||document.getElementById("msg")).textContent="Computing key...";await new Promise(x=>setTimeout(x,30));
   KEY=pbkdf2(enc(pw),uh(r.sal),10000);KS=pw+r.sal}
  return KEY}
 async function fwup(){
  const m=document.getElementById("msg"),f=document.getElementById("fw").files[0];
- if(!f){m.textContent="Elige el archivo .bin";return}
- if(!confirm("\u00bfSubir "+f.name+" ("+f.size+" bytes)? El PLC debe estar en STOP; al terminar se reinicia con el programa nuevo."))return;
+ if(!f){m.textContent="Choose the .bin file";return}
+ if(!confirm("Upload "+f.name+" ("+f.size+" bytes)? The PLC must be in STOP; when done it restarts with the new program."))return;
  try{
-  m.textContent="Leyendo el archivo...";await new Promise(x=>setTimeout(x,30));
+  m.textContent="Reading the file...";await new Promise(x=>setTimeout(x,30));
   const fwb=new Uint8Array(await f.arrayBuffer()),h=hx(sha(fwb));
   const r=await(await fetch("/reto",{cache:"no-store"})).json();
   if(!r.ctrl){m.textContent=ERR.nodisp;return}
   const K=await key(r);
-  m.textContent="Cifrando...";await new Promise(x=>setTimeout(x,30));
+  m.textContent="Encrypting...";await new Promise(x=>setTimeout(x,30));
   const ke=hmac(K,cat(enc("WENC"),uh(r.n))),e=new Uint8Array(fwb.length);
   for(let o=0,n=0;o<fwb.length;o+=32,n++){const st=hmac(ke,be32(n));for(let j=0;j<32&&o+j<fwb.length;j++)e[o+j]=fwb[o+j]^st[j]}
   const o="fw:"+fwb.length+":"+h,t=hmac(K,cat(enc("WEB"),uh(r.n),enc(o)));
@@ -1911,10 +1912,10 @@ async function fwup(){
   if(!a.ok){m.textContent=ERR[a.e]||"Error";if(a.e==="clave")KEY=null;return}
   await new Promise((ok,ko)=>{const x=new XMLHttpRequest();x.open("POST","/firmware");
    x.setRequestHeader("Content-Type","application/octet-stream");
-   x.upload.onprogress=ev=>{if(ev.lengthComputable)m.textContent="Subiendo: "+Math.floor(ev.loaded*100/ev.total)+" %"};
-   x.onload=()=>{try{const j=JSON.parse(x.responseText);if(j.ok){m.textContent="Programa subido. La placa se reinicia...";ok()}else{m.textContent=ERR[j.e]||"Error";ko()}}catch(_){m.textContent="Respuesta inesperada";ko()}};
-   x.onerror=()=>{m.textContent="Se cort\u00f3 la conexi\u00f3n durante la subida";ko()};x.send(e)});
- }catch(err){m.textContent=err==="nopw"?"Escribe la contrase\u00f1a":"Sin respuesta de la placa"}
+   x.upload.onprogress=ev=>{if(ev.lengthComputable)m.textContent="Uploading: "+Math.floor(ev.loaded*100/ev.total)+" %"};
+   x.onload=()=>{try{const j=JSON.parse(x.responseText);if(j.ok){m.textContent="Program uploaded. The board restarts...";ok()}else{m.textContent=ERR[j.e]||"Error";ko()}}catch(_){m.textContent="Unexpected answer";ko()}};
+   x.onerror=()=>{m.textContent="The connection dropped during the upload";ko()};x.send(e)});
+ }catch(err){m.textContent=err==="nopw"?"Type the password":"No answer from the board"}
 }
 )HTML";
 #if defined(STAMPLC_WEB)
@@ -1923,10 +1924,10 @@ const char WEB_PAGE_B[] = R"HTML(async function netsave(){
  const ss=document.getElementById("nssid").value,np=document.getElementById("npw").value,d=document.getElementById("ndhcp").checked?"1":"0";
  const ip=d==="1"?"":g("nip"),gw=d==="1"?"":g("ngw"),mk=d==="1"?"":g("nmk"),dn=d==="1"?"":g("ndn");
  const sb=enc(ss),pb=enc(np),re=/^\d{1,3}(\.\d{1,3}){3}$/;
- if(sb.length<1||sb.length>32){m.textContent="El nombre de la red debe tener de 1 a 32 caracteres";return}
- if(np&&(pb.length<8||pb.length>63)){m.textContent="La contrase\u00f1a del Wi-Fi debe tener de 8 a 63 caracteres";return}
- if(d==="0"&&![ip,gw,mk,dn].every(x=>re.test(x))){m.textContent="Revisa IP, puerta de enlace, m\u00e1scara y DNS";return}
- if(!confirm("\u00bfGuardar la red y reiniciar la placa? El PLC debe estar en STOP. Despu\u00e9s abre la p\u00e1gina en la direcci\u00f3n nueva antes de 3 minutos; si no, la placa vuelve sola a la red anterior."))return;
+ if(sb.length<1||sb.length>32){m.textContent="The network name must have 1 to 32 characters";return}
+ if(np&&(pb.length<8||pb.length>63)){m.textContent="The Wi-Fi password must have 8 to 63 characters";return}
+ if(d==="0"&&![ip,gw,mk,dn].every(x=>re.test(x))){m.textContent="Check IP, gateway, mask and DNS";return}
+ if(!confirm("Save the network and restart the board? The PLC must be in STOP. Then open the page at the new address within 3 minutes; otherwise the board goes back to the previous network by itself."))return;
  try{
   const r=await(await fetch("/reto",{cache:"no-store"})).json();
   if(!r.ctrl){m.textContent=ERR.nodisp;return}
@@ -1936,29 +1937,29 @@ const char WEB_PAGE_B[] = R"HTML(async function netsave(){
   const sh=hx(sb),ph=np?hx(pe):"",o="red:"+sh+":"+ph+":"+d+":"+ip+":"+gw+":"+mk+":"+dn;
   const t=hmac(K,cat(enc("WEB"),uh(r.n),enc(o)));
   const a=await(await fetch("/red?sh="+sh+"&pe="+ph+"&d="+d+"&ip="+ip+"&gw="+gw+"&mk="+mk+"&dn="+dn+"&n="+r.n+"&t="+hx(t),{cache:"no-store"})).json();
-  if(a.ok){m.innerHTML=d==="0"?'Guardada. La placa se reinicia: abre <a href="http://'+ip+'/">http://'+ip+'/</a> antes de 3 minutos para confirmarla.':"Guardada. La placa se reinicia: mira su IP nueva en la pantalla y abre la p\u00e1gina antes de 3 minutos."}
+  if(a.ok){m.innerHTML=d==="0"?'Saved. The board restarts: open <a href="http://'+ip+'/">http://'+ip+'/</a> within 3 minutes to confirm it.':"Saved. The board restarts: read its new IP on the display and open the page within 3 minutes."}
   else{m.textContent=ERR[a.e]||"Error";if(a.e==="clave")KEY=null}
- }catch(e){m.textContent=e==="nopw"?"Escribe la contrase\u00f1a de la placa (en Control)":"Sin respuesta de la placa"}
+ }catch(e){m.textContent=e==="nopw"?"Type the board password (in Control)":"No answer from the board"}
 }
 async function netproj(){
  const m=document.getElementById("nmsg");
- if(!confirm("\u00bfBorrar la red guardada y volver a la del proyecto? La placa se reinicia (PLC en STOP)."))return;
+ if(!confirm("Delete the saved network and go back to the project one? The board restarts (PLC in STOP)."))return;
  try{
   const r=await(await fetch("/reto",{cache:"no-store"})).json();
   if(!r.ctrl){m.textContent=ERR.nodisp;return}
   const K=await key(r,m),t=hmac(K,cat(enc("WEB"),uh(r.n),enc("redproy")));
   const a=await(await fetch("/mando?c=redproy&n="+r.n+"&t="+hx(t),{cache:"no-store"})).json();
-  if(a.ok)m.textContent="La placa se reinicia con la red del proyecto.";else{m.textContent=ERR[a.e]||"Error";if(a.e==="clave")KEY=null}
- }catch(e){m.textContent=e==="nopw"?"Escribe la contrase\u00f1a de la placa (en Control)":"Sin respuesta de la placa"}
+  if(a.ok)m.textContent="The board restarts with the project network.";else{m.textContent=ERR[a.e]||"Error";if(a.e==="clave")KEY=null}
+ }catch(e){m.textContent=e==="nopw"?"Type the board password (in Control)":"No answer from the board"}
 }
 async function scan(){
- const m=document.getElementById("nmsg");m.textContent="Buscando redes (unos segundos)...";
+ const m=document.getElementById("nmsg");m.textContent="Scanning networks (a few seconds)...";
  try{const l=await(await fetch("/redes",{cache:"no-store"})).json();
   const d=document.getElementById("nlist");d.innerHTML="";
   l.forEach(x=>{const b=document.createElement("button");b.className="b";b.style.background="#333";b.style.fontWeight="400";
-   b.textContent=x.s+" ("+x.r+" dBm)";b.onclick=()=>{document.getElementById("nssid").value=x.s;m.textContent="Elegida: "+x.s};d.appendChild(b)});
-  m.textContent=l.length?l.length+" redes: toca una para elegirla":"No se ha encontrado ninguna red"}
- catch(e){m.textContent="Sin respuesta de la placa"}
+   b.textContent=x.s+" ("+x.r+" dBm)";b.onclick=()=>{document.getElementById("nssid").value=x.s;m.textContent="Chosen: "+x.s};d.appendChild(b)});
+  m.textContent=l.length?l.length+" networks: tap one to choose it":"No network found"}
+ catch(e){m.textContent="No answer from the board"}
 }
 tab(TAB);(async function loop(){await tick();setTimeout(loop,250)})();
 </script></body></html>
@@ -2347,7 +2348,7 @@ static bool netCfgBegin() {
   }
   if (n.proj != netProjHash()) {  // el proyecto trae otra red: manda el proyecto
     netCfgClearAll();
-    Serial.println("[HAL:StamPLC] La red del proyecto ha cambiado: se descarta la guardada desde la web");
+    Serial.println("[HAL:StamPLC] The project network has changed: the one saved from the web page is dropped");
     return false;
   }
   if (!n.dhcp) WiFi.config(IPAddress(n.ip), IPAddress(n.gw), IPAddress(n.mask), IPAddress(n.dns));
@@ -2355,7 +2356,7 @@ static bool netCfgBegin() {
   g_net_cur = n;
   g_net_mode = mode;
   g_net_t0 = millis();
-  Serial.printf("[HAL:StamPLC] Red guardada desde la web%s: %s\n", mode == 2 ? " (en prueba)" : "", n.ssid);
+  Serial.printf("[HAL:StamPLC] Network saved from the web page%s: %s\n", mode == 2 ? " (on trial)" : "", n.ssid);
   return true;
 }
 
@@ -2364,13 +2365,13 @@ static void netCfgConfirm() {
   if (g_net_mode != 2) return;
   netCfgWrite("cfg", g_net_cur);
   g_net_mode = 1;
-  Serial.println("[HAL:StamPLC] Red nueva confirmada");
+  Serial.println("[HAL:StamPLC] New network confirmed");
 }
 
 // Sin confirmar en NET_TRY_MS: reinicio, que arranca con la red anterior
 static void netCfgWatch() {
   if (g_net_mode == 2 && millis() - g_net_t0 > NET_TRY_MS) {
-    Serial.println("[HAL:StamPLC] Red nueva sin confirmar: se vuelve a la anterior");
+    Serial.println("[HAL:StamPLC] New network not confirmed: back to the previous one");
     delay(100);
     ESP.restart();
   }
@@ -2424,11 +2425,11 @@ static void netCfgRescueCheck() {
   if (held == 1) {
     netCfgClearAll();
     netBootLed(1U << LED_R_BIT);
-    Serial.println("[HAL:StamPLC] A + C al encender: red guardada borrada, se usa la del proyecto");
+    Serial.println("[HAL:StamPLC] A + C at power-on: saved network deleted, using the project one");
   } else {
     g_ap_request = true;
     netBootLed(1U << LED_B_BIT);
-    Serial.println("[HAL:StamPLC] B al encender: se enciende el Wi-Fi propio");
+    Serial.println("[HAL:StamPLC] B at power-on: starting the board's own Wi-Fi");
   }
   delay(1500);  // el LED encendido: ya se puede soltar
   netBootLed(0);
@@ -2442,12 +2443,12 @@ static void apStart(const char *why) {
   snprintf(g_ap_name, sizeof(g_ap_name), "StamPLC-%02X%02X", mac[4], mac[5]);
   WiFi.mode(WIFI_AP_STA);
   if (!WiFi.softAP(g_ap_name, MBTCP_PWD)) {
-    Serial.println("[HAL:StamPLC] No se pudo encender el Wi-Fi propio");
+    Serial.println("[HAL:StamPLC] Could not start the board's own Wi-Fi");
     return;
   }
   g_ap_active = true;
   g_ap_t0 = millis();
-  Serial.printf("[HAL:StamPLC] Wi-Fi propio %s (%s): http://%s/\n", g_ap_name, why,
+  Serial.printf("[HAL:StamPLC] Own Wi-Fi %s (%s): http://%s/\n", g_ap_name, why,
                 WiFi.softAPIP().toString().c_str());
 }
 
@@ -2456,7 +2457,7 @@ static void apStop() {
   WiFi.softAPdisconnect(false);
   WiFi.mode(WIFI_STA);
   g_ap_active = false;
-  Serial.println("[HAL:StamPLC] Wi-Fi propio apagado (la red ya esta conectada)");
+  Serial.println("[HAL:StamPLC] Own Wi-Fi off (the network is connected)");
 }
 
 // En la tarea web: encender por B o tras 5 min sin red; apagar cuando la red lleva conectada
@@ -2472,9 +2473,9 @@ static void apWatch() {
   if (!g_ap_active) {
     if (g_ap_request && millis() > 5000) {  // B al encender, una vez arrancada la red
       g_ap_request = false;
-      apStart("boton B");
+      apStart("button B");
     } else if (g_sta_lost && millis() - g_sta_lost_ms > AP_AUTO_MS) {
-      apStart("sin red");
+      apStart("no network");
     }
   } else if (sta && millis() - g_ap_t0 > AP_KEEP_MS) {
     apStop();
@@ -2860,7 +2861,7 @@ void webTask(void *) {
             if (strcmp(path, "/firmware") == 0) webFwData(client);
             else
 #endif
-              webSend(client, "404 Not Found", "text/plain", "No encontrado", 13);
+              webSend(client, "404 Not Found", "text/plain", "Not found", 9);
           } else if (strcmp(path, "/") == 0) {
             const char *const parts[] = {WEB_PAGE_A, WEB_JS, WEB_PAGE_B};
             webSendParts(client, "200 OK", "text/html; charset=utf-8", parts, 3);
@@ -2881,7 +2882,7 @@ void webTask(void *) {
             webSendScan(client);
 #endif
           } else {
-            webSend(client, "404 Not Found", "text/plain", "No encontrado", 13);
+            webSend(client, "404 Not Found", "text/plain", "Not found", 9);
           }
         }
         client.flush();
@@ -3015,7 +3016,7 @@ void hardwareInit() {
 
   g_aw9523_ok = ok;
   if (!g_aw9523_ok) {
-    Serial.println("[HAL:StamPLC] Error inicializando AW9523B en 0x59");
+    Serial.println("[HAL:StamPLC] AW9523B init failed at 0x59");
   }
 
   // --- PI4IOE5V6408 ---
@@ -3036,7 +3037,7 @@ void hardwareInit() {
 
   g_pi4ioe_ok = pi_ok;
   if (!g_pi4ioe_ok) {
-    Serial.println("[HAL:StamPLC] Error inicializando PI4IOE5V6408 en 0x43");
+    Serial.println("[HAL:StamPLC] PI4IOE5V6408 init failed at 0x43");
   }
 #if defined(STAMPLC_WEB_WIFI) && defined(STAMPLC_OTA)
   netCfgRescueCheck();  // A y C pulsados al encender: se borra la red guardada desde la web
@@ -3067,7 +3068,7 @@ void updateInputBuffers() {
     uint8_t raw_p1 = 0;
     if (!awReadReg(REG_INPUT_P0, raw_p0) || !awReadReg(REG_INPUT_P1, raw_p1)) {
       g_aw9523_ok = false;
-      Serial.println("[HAL:StamPLC] Fallo de lectura I2C en entradas");
+      Serial.println("[HAL:StamPLC] I2C read failed on the inputs");
     } else {
       // IN1..IN4 = P0_4..P0_7 -> %IX0.0..%IX0.3
       // IN5..IN8 = P1_4..P1_7 -> %IX0.4..%IX0.7
@@ -3084,7 +3085,7 @@ void updateInputBuffers() {
     uint8_t raw = 0;
     if (!i2cReadReg(STAMPLC_PI4IOE_ADDR, PI_REG_INPUT, raw)) {
       g_pi4ioe_ok = false;
-      Serial.println("[HAL:StamPLC] Fallo de lectura I2C en botones");
+      Serial.println("[HAL:StamPLC] I2C read failed on the buttons");
     } else {
       // A = P2 -> %IX1.0, B = P1 -> %IX1.1, C = P0 -> %IX1.2
       const uint8_t bits[3] = {2, 1, 0};
@@ -3156,7 +3157,7 @@ static void cycleStats() {
   }
   last = now;
   if (n > 0 && now - t0 >= 5000000UL) {
-    Serial.printf("[CICLO] min %.1f ms  media %.1f ms  max %.1f ms  largos (> %d ms) %lu\n",
+    Serial.printf("[SCAN] min %.1f ms  avg %.1f ms  max %.1f ms  long (> %d ms) %lu\n",
                   mn / 1000.0, sum / 1000.0 / n, mx / 1000.0, STAMPLC_CYCLE_LONG_MS,
                   static_cast<unsigned long>(longs));
     t0 = now;

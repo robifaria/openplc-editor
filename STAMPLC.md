@@ -445,7 +445,7 @@ be used for a DHCP reservation. A `"mac_address": "02:12:34:56:78:9A"` entry in 
   background: the PLC does not wait for it. Plugging the cable in later brings the
   network up without a restart, about 2 s after plugging it in.
 - The display shows `Eth`: green = connected with an address, orange = cable but no
-  address, grey = no cable (`Sin cable`).
+  address, grey = no cable (`No cable`).
 - The ESP32 core's Ethernet driver comes with the editor; nothing to add.
 - The display's current reading (IO socket) includes the module: a W5500 board draws
   about 130 mA from `5V OUT`.
@@ -565,10 +565,10 @@ IO socket current, the RTC time, the IP and Wi-Fi signal, the time since start-u
 DS18B20, Unit ToF and Unit ENV-III readings. It refreshes four times a second (the next
 request goes out only when the previous answer has arrived).
 
-The page has three tabs: *Estado* (all of the above), *Control* (password, RUN/STOP, clock
-and program upload) and *Red Wi-Fi* (only on a Wi-Fi project connected over Wi-Fi). The
+The page has three tabs: *Status* (all of the above), *Control* (password, RUN/STOP, clock
+and program upload) and *Wi-Fi network* (only on a Wi-Fi project connected over Wi-Fi). The
 RUN/STOP state stays visible at the top. On a phone everything is in one column; on a wide
-screen the *Estado* tab uses two. Each browser remembers the last tab it showed. The board
+screen the *Status* tab uses two. Each browser remembers the last tab it showed. The board
 sends the same page to every browser: the tabs and the layout are handled by the browser.
 
 Anyone who reaches port 80 can **see** the page, as anyone who reaches port 502 can read
@@ -587,7 +587,7 @@ browser still shows "not secure" because the page is plain HTTP; browsers do not
 plain HTTP page use their own cryptography, so the page carries its own SHA-256, HMAC and
 PBKDF2.
 
-**Set the clock.** The *Poner en hora* button writes the phone's or computer's local time
+**Set the clock.** The *Set time* button writes the phone's or computer's local time
 into the RTC, in RUN or in STOP, with the same password and challenge. The time is part of
 what is signed, so it cannot be changed on the way. It is meant for boards without NTP:
 when NTP works, it sets the RTC again at the next synchronisation (on connecting and every
@@ -595,7 +595,7 @@ hour). The browser's time zone should match `STAMPLC_TZ`.
 
 **Upload the program.** With the PLC in STOP, choose the compiled `Baremetal.ino.bin`
 (in the project's `build/M5Stack StamPLC/examples/Baremetal/build/esp32.esp32.esp32s3/`)
-and press *Subir programa*. It is the same secure upload as `upload_ota.py`, from any
+and press *Upload program*. It is the same secure upload as `upload_ota.py`, from any
 computer or phone without Python: the size and SHA-256 of the file are signed with the
 password, the firmware travels encrypted (it contains the Wi-Fi password), and the board
 checks the SHA-256 before accepting it. The page shows the progress and the display shows
@@ -604,7 +604,7 @@ fails (wrong password, PLC in RUN, upload cut, damaged data), the old program st
 
 **Wi-Fi network.** The *Red Wi-Fi* tab changes the network without recompiling: network
 name, Wi-Fi password (empty keeps the current one) and automatic IP (DHCP) or a fixed IP
-with gateway, mask and DNS. With the PLC in STOP, *Guardar red* stores it on the board
+with gateway, mask and DNS. With the PLC in STOP, *Save network* stores it on the board
 (it survives program uploads; the new Wi-Fi password travels encrypted) and restarts.
 The board's password (the one in *Control*) stays the project's Wi-Fi password. Safety
 nets:
@@ -619,10 +619,10 @@ nets:
 - **Rescue.** Holding **A and C** while powering the board up, until the RGB LED turns red
   (about 1 second), erases
   the stored network and goes back to the project's (an upload by USB does not erase it).
-- *Volver a la red del proyecto* does the same from the page.
+- *Back to the project network* does the same from the page.
 
-*Origen* shows which network is in use: the project's, the one stored from the page, or one
-on trial. *Buscar redes* lists the Wi-Fi networks the board can see (2.4 GHz only, like
+*Source* shows which network is in use: the project's, the one stored from the page, or one
+on trial. *Scan networks* lists the Wi-Fi networks the board can see (2.4 GHz only, like
 every ESP32): touch one to put its name in the form.
 
 **The board's own Wi-Fi.** To set the network up from scratch (a new site, a network that
@@ -705,7 +705,7 @@ The first firmware with OTA has to be uploaded by USB. The board checks the pass
 current firmware carries: after changing the password or switching between Wi-Fi and
 Ethernet, the first upload goes from the page with the old password, or by USB
 (`upload_ota.py` reads the project's new password). From then on, from the status page
-(*Subir programa*, see [Status page in the browser](#status-page-in-the-browser)) or with
+(*Upload program*, see [Status page in the browser](#status-page-in-the-browser)) or with
 the script:
 
 1. Compile the project in the editor (no need to upload).
@@ -846,7 +846,7 @@ Other examples: `GMT0BST,M3.5.0/1,M10.5.0` (UK), `EST5EDT,M3.2.0,M11.1.0` (US Ea
 `<-03>3` (Argentina), `UTC0`. Restart the editor after changing it. The two named servers
 can be changed by adding `STAMPLC_NTP_SERVER1` and `STAMPLC_NTP_SERVER2` the same way.
 
-Without network or NTP, set the RTC from the status page (*Poner en hora*, see
+Without network or NTP, set the RTC from the status page (*Set time*, see
 [Status page in the browser](#status-page-in-the-browser)) or over Modbus as below; the
 RTC keeps the time when the
 board is unplugged.
@@ -890,10 +890,10 @@ input or a relay changes:
 | Line | Content |
 |---|---|
 | Header | RTC time and weekday (`--:--` if the RTC is not valid), network (`Wi-Fi` or `Eth`): green = connected, orange = connecting / no address, grey = off or no cable |
-| 2 | IP address, `Conectando...`, `Sin red` (Wi-Fi) or `Sin cable` (Ethernet); on the right the PLC state: `RUN` (green), `STOP` (red) or `OTA nn%` (orange) during an upload |
+| 2 | IP address, `Connecting...`, `No network` (Wi-Fi) or `No cable` (Ethernet); on the right the PLC state: `RUN` (green), `STOP` (red) or `OTA nn%` (orange) during an upload |
 | IN | Inputs 1–8, green = active |
 | OUT | Relays 1–4, red = on |
-| Bottom | Selected with `%QW2` (below). By default it rotates every 4 s through: board temperature, supply voltage and IO socket current; `Sonda` and the DS18B20 temperature, when the probe is found; `Distancia` and the Unit ToF distance in mm, when the sensor is found; temperature, humidity and pressure of the Unit ENV-III, when it is found |
+| Bottom | Selected with `%QW2` (below). By default it rotates every 4 s through: board temperature, supply voltage and IO socket current; `Probe` and the DS18B20 temperature, when the probe is found; `Distance` and the Unit ToF distance in mm, when the sensor is found; temperature, humidity and pressure of the Unit ENV-III, when it is found |
 
 It runs in its own task on core 0, so it does not slow down the PLC scan (core 1).
 
@@ -903,9 +903,9 @@ It runs in its own task on core 0, so it does not slow down the PLC scan (core 1
 |---|---|
 | 0 (default) | Rotates every 4 s through the board and whatever is connected |
 | 1 | Board: temperature, supply voltage, IO socket current |
-| 2 | DS18B20 probe (`no activada` / `sin lectura` when not available) |
-| 3 | Unit ToF distance (`no conectado` / `sin medida` when not available) |
-| 4 | Unit ENV-III: temperature, humidity, pressure (`Ambiente` `no conectado` when not available) |
+| 2 | DS18B20 probe (`not enabled` / `no reading` when not available) |
+| 3 | Unit ToF distance (`not connected` / `no reading` when not available) |
+| 4 | Unit ENV-III: temperature, humidity, pressure (`Ambient` `not connected` when not available) |
 
 The program can set it, for example to change page with button C, or it can be written
 over Modbus while the program does not use it. In STOP the runtime clears all outputs, so the
@@ -953,10 +953,10 @@ one output update to the next) and every 5 s prints a summary on the USB serial 
 (115200 baud):
 
 ```
-[CICLO] min 16.0 ms  media 18.1 ms  max 24.0 ms  largos (> 25 ms) 0
+[SCAN] min 16.0 ms  avg 18.1 ms  max 24.0 ms  long (> 25 ms) 0
 ```
 
-`largos` counts the scans longer than 25 ms (adding `STAMPLC_CYCLE_LONG_MS` with another
+`long` counts the scans longer than 25 ms (adding `STAMPLC_CYCLE_LONG_MS` with another
 value changes the limit). It is for finding what slows the PLC down; leave it at 0 otherwise.
 
 ## Implementation

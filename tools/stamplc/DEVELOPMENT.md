@@ -25,7 +25,7 @@ Working notes for whoever continues the M5Stack StamPLC support in this fork (br
    Limits in place: USB writes never wait (`Serial.setTxTimeoutMs(0)` in `hardwareInit()`;
    the core default is up to 20 × 100 ms per write, `HWCDC.cpp`), each I2C transfer stops
    after 50 ms (`Wire` default, `Wire.cpp`). Check with `STAMPLC_CYCLE_STATS 1`: `max` and
-   `largos` show any wait.
+   `long` show any wait.
 6. **Optional hardware costs nothing when absent:** detected automatically when it is safe
    (I2C on PORT.A), or compiled in only when its pin-mapping rows exist (PORT.C, which drives
    a pin high), and always with a `STAMPLC_NO_*` switch (0/1 in `hals.json`) to leave it out.
@@ -211,7 +211,16 @@ compile error). Switches written as `"NAME 0"` (all at 0): `STAMPLC_NO_DISPLAY`,
 
 ## Last state
 
-Last module: Modbus RTU master over RS485, tested on the board; no code change. Remote
+Last module: English everywhere, stage 1: status page, display, USB messages and the
+pin-mapping build errors of `stamplc.cpp`, only text for people. Internal names stay (URLs
+such as `/estado.json`, `/mando`, JSON keys and error codes such as `clave`, `ocupado`), so
+the tools keep working. The page uses a decimal point and English day names; the browser's
+file picker, whose text follows the browser language, is replaced by our own *Choose file*
+button over a hidden `<input type="file">`. Tested on the board: display (`20:50 Mon`), the
+three tabs, file chosen, *Set time* answered *Time set: 21:05*. Still in Spanish: the pin
+aliases (`RELE1`, `TEMP_PLACA`…), the tools' messages and the code comments (stages 2 and 3).
+
+Before that: Modbus RTU master over RS485, tested on the board; no code change. Remote
 device on RTU (Serial1 = PWR-485, RX G39, TX G0, DE G46), 38400 8N1, slave ID 1, timeout
 1000 ms, same IO groups as the TCP test. The Modbus server of the test project was on
 "Modbus RTU and TCP" on Serial1 at 9600: it had to go to TCP only, since master and server
