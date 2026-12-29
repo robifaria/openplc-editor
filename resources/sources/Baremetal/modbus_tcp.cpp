@@ -51,7 +51,10 @@ modbus_tcp.cpp - Modbus TCP transport (Ethernet / WiFi / ESP ETH)
 #if defined(MBTCP_WIFI) && defined(MB_TCP_ACTIVE)
     WiFiServer mb_server(MBTCP_PORT);
     uint8_t mb_mbap[MBAP_SIZE];
-#if defined(BOARD_ESP8266) || defined(BOARD_ESP32) || defined(BOARD_PORTENTA) || defined(BOARD_PICOW)
+// ARDUINO_ARCH_ESP32: ESP32 boards that do not define BOARD_ESP32 (the StamPLC)
+// keep their clients in this table too, see handle_tcp().
+#if defined(BOARD_ESP8266) || defined(BOARD_ESP32) || defined(BOARD_PORTENTA) || defined(BOARD_PICOW) || \
+    defined(ARDUINO_ARCH_ESP32)
     WiFiClient mb_serverClients[MAX_SRV_CLIENTS];
 #endif
 #endif
@@ -415,13 +418,19 @@ void handle_tcp()
         }
     #endif
 
-    #if defined(MBTCP_WIFI) && !defined(BOARD_ESP8266) && !defined(BOARD_ESP32)
+    #if defined(MBTCP_WIFI) && !defined(BOARD_ESP8266) && !defined(BOARD_ESP32) && \
+        !defined(ARDUINO_ARCH_ESP32)
         WiFiClient client = mb_server.available();
     #endif
 
     //ESP and Portenta boards have a slightly different implementation of the WiFi/Ethernet API - therefore their specific
     //code lies below
-    #if (defined(BOARD_ESP8266) || defined(BOARD_ESP32) || defined(BOARD_PORTENTA) || \
+    // ESP32 boards without BOARD_ESP32 (the StamPLC) on Wi-Fi: the generic branch below
+    // keeps the client in a local WiFiClient, destroyed (socket closed) when this
+    // function returns, so a client that connects and sends its request later -- any
+    // SCADA that polls, e.g. FUXA -- was disconnected unanswered. Keep them in the table.
+    #if (defined(ARDUINO_ARCH_ESP32) && defined(MBTCP_WIFI)) || \
+        (defined(BOARD_ESP8266) || defined(BOARD_ESP32) || defined(BOARD_PORTENTA) || \
          (defined(MBETH_ESP_SPI) && defined(MBTCP_ETHERNET))) || \
         defined(BOARD_PICOW) && (defined(MBTCP_WIFI) || defined(MBTCP_ETHERNET))
 
