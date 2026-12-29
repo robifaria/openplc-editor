@@ -457,6 +457,17 @@ void handle_tcp()
             }
         }
 
+        // ESP32: release the socket of a client that has gone (the peer closed). A slot that
+        // is no longer connected() kept its socket open until a new client reused the slot,
+        // so the peer never saw the close and a client that waits for it hung (FUXA, when it
+        // restarts its connection). stop() on an empty slot does nothing.
+        #if defined(ARDUINO_ARCH_ESP32)
+        for (int i = 0; i < MAX_SRV_CLIENTS; i++)
+        {
+            if (!mb_serverClients[i].connected()) mb_serverClients[i].stop();
+        }
+        #endif
+
         //search all clients for data
         for (int i = 0; i < MAX_SRV_CLIENTS; i++)
         {
