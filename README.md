@@ -13,6 +13,8 @@
   <a href="https://github.com/robifaria/openplc-editor/releases/latest"><b>Download for Windows or Linux</b></a>
   &nbsp;·&nbsp;
   <a href="STAMPLC.md"><b>Full guide</b></a>
+  &nbsp;·&nbsp;
+  <a href="https://community.m5stack.com/topic/8475/openplc-editor-for-the-stamplc-ladder-st-web-page-modbus-tcp-rtu-and-ota"><b>Forum thread</b></a>
 </p>
 
 > Unofficial work. Not affiliated with Autonomy Logic or M5Stack.
