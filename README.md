@@ -1,6 +1,102 @@
-> **This fork adds support for the M5Stack StamPLC.** See [STAMPLC.md](STAMPLC.md) for the I/O mapping, setup and status.
+# OpenPLC Editor for the M5Stack StamPLC
 
-# Open PLC Editor - IDE
+<p align="center">
+  <img src="docs/stamplc/stamplc.jpg" width="720" alt="M5Stack StamPLC running an OpenPLC program">
+</p>
+
+<p align="center">
+  <b>Program the M5Stack StamPLC like an industrial PLC.</b><br>
+  Ladder, Structured Text or FBD in OpenPLC Editor, then one click to compile and upload, over USB or the network.
+</p>
+
+<p align="center">
+  <a href="https://github.com/robifaria/openplc-editor/releases/latest"><b>Download for Windows or Linux</b></a>
+  &nbsp;·&nbsp;
+  <a href="STAMPLC.md"><b>Full guide</b></a>
+</p>
+
+> Unofficial work. Not affiliated with Autonomy Logic or M5Stack.
+
+## Press a button, a relay clicks
+
+| | |
+|---|---|
+| <img src="docs/stamplc/button_relay.jpg" width="420" alt="A push button on input 1 switches relay 4"> | <img src="docs/stamplc/editor_ladder.png" width="420" alt="The ladder program in OpenPLC Editor"> |
+| The button on input 1 is pressed: input 1 is green and relay 4 is on, on the display and on the relay. | The program in the editor: one rung, *input 1 → relay 4*. |
+
+## What you get
+
+- **8 inputs, 4 relays, 3 buttons and the RGB LED** as plain PLC addresses (`%IX0.0`, `%QX0.3`…).
+- **Status display**: clock, network, RUN/STOP, inputs, relays, temperature and supply.
+- **Status page in the browser**, with RUN/STOP, clock setting and program upload, protected by a password.
+- **Modbus TCP server** over Wi-Fi or Ethernet (W5500), and **Modbus RTU** over RS-485.
+- **Modbus master**: read and write other devices (TCP or RS-485), set up in the editor's *Remote Devices*.
+- **Upload over the network** (OTA), only in STOP.
+- **Clock** (RTC) set automatically by NTP, and board sensors: temperature, supply voltage, current.
+- **Optional sensors**, detected automatically: DS18B20 probe, Unit ToF (distance), Unit ENV-III (temperature, humidity, pressure).
+- **Ready-made builds**: Windows installer and Linux AppImage, no administrator rights needed.
+
+Everything in the list is tested on a real board; the [full guide](STAMPLC.md#what-works) has the details.
+
+## How it fits together
+
+```mermaid
+flowchart LR
+    ED["OpenPLC Editor<br/>Ladder · ST · FBD"] -- "USB or network" --> PLC["M5Stack StamPLC"]
+    PLC --> IO["8 inputs · 4 relays<br/>buttons · LED · display"]
+    PLC --> WEB["Web page<br/>status · RUN/STOP · upload"]
+    SCADA["SCADA, HMI,<br/>phone apps"] <-- "Modbus TCP / RTU" --> PLC
+    PLC <-- "Modbus master" --> RD["Other devices<br/>(TCP or RS-485)"]
+    SENS["Sensors<br/>DS18B20 · ToF · ENV-III"] --> PLC
+```
+
+## The status page
+
+| Status (Wi-Fi) | Status (Ethernet) |
+|---|---|
+| <img src="docs/stamplc/web_status.png" width="420" alt="Status page over Wi-Fi"> | <img src="docs/stamplc/web_status_ethernet.png" width="420" alt="Status page over Ethernet"> |
+| **Control** | **Wi-Fi network** |
+| <img src="docs/stamplc/web_control.png" width="420" alt="Control tab: RUN, STOP, set time, upload program"> | <img src="docs/stamplc/web_wifi.png" width="420" alt="Wi-Fi network tab"> |
+
+Open the board's IP in any browser on the same network. It refreshes four times a second.
+Over Ethernet the *Wi-Fi network* tab is not shown, because it is not needed.
+
+## Quick start
+
+1. **Download and install** the editor from the
+   [Releases](https://github.com/robifaria/openplc-editor/releases/latest) page: the
+   `Setup-x64.exe` for Windows or the `.AppImage` for Linux. The release notes explain the
+   Windows "protected your PC" warning.
+2. **Start it once with internet.** The first time, it installs the ESP32 core and the
+   libraries in the background (a few minutes; the console says when it is done).
+3. **Create a project.** In **Device → Configuration** choose **M5Stack StamPLC** and the
+   board's serial port. Save and close the project.
+4. **Fill in the pin mapping in one go.** From the same release, download **Source code
+   (zip)** and unzip it. Then run (Python 3 with tkinter; on Windows, `python` instead of
+   `python3`):
+
+   ```bash
+   python3 tools/stamplc/set_pins_gui.py
+   ```
+
+   Choose the project folder and press **Write pin mapping**. Open the project again.
+5. **Draw one rung:** a contact on `IN1`, a coil on `RELAY4`. Compile and upload over USB.
+6. **Press a button or switch on input 1** (5–36 V DC): relay 4 clicks, and the display shows
+   both.
+
+Next steps, in the [full guide](STAMPLC.md): the
+[I/O addresses](STAMPLC.md#io-mapping),
+[Modbus over Wi-Fi](STAMPLC.md#modbus-tcp-over-wi-fi) or
+[Ethernet](STAMPLC.md#modbus-tcp-over-ethernet-w5500),
+[the status page](STAMPLC.md#status-page-in-the-browser),
+[upload over the network](STAMPLC.md#run--stop-and-upload-over-the-network-ota) and the
+[Modbus master](STAMPLC.md#modbus-tcp-master-remote-devices).
+
+---
+
+*Below: the original README of OpenPLC Editor.*
+
+## Open PLC Editor - IDE
 
 ![GitHub stars](https://img.shields.io/github/stars/Autonomy-Logic/openplc-editor?color=fa6470)
 ![GitHub issues](https://img.shields.io/github/issues/Autonomy-Logic/openplc-editor?color=d8b22d)
