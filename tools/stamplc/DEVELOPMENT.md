@@ -216,7 +216,21 @@ compile error). Switches written as `"NAME 0"` (all at 0): `STAMPLC_NO_DISPLAY`,
 
 ## Last state
 
-Last module: English everywhere, stage 3: the comments of `stamplc.cpp` (398, each on its own
+Last module: Modbus TCP server fix (`modbus_tcp.cpp`, shared runtime code). The StamPLC
+defines no `BOARD_ESP32`, so `handle_tcp()` took the generic branch, which keeps the accepted
+client in a local `WiFiClient`; it is destroyed when the function returns, which closes the
+socket. A client that connects and sends its request later, as any polling SCADA does, was
+disconnected unanswered, and the next client could be lost too. QModbus and the phone app
+send at once, which is why it went unnoticed. Now, on `ARDUINO_ARCH_ESP32` with
+`MBTCP_WIFI`, the multi-client table (`MAX_SRV_CLIENTS` = 3, `hasClient()` + `available()`)
+is used, as on `BOARD_ESP32`; the same server serves the automatic Ethernet route (not
+tested over Ethernet yet). The ESP32 core 3.3.10 (`NetworkServer`, `NetworkClient`) was
+checked and is not the cause. Tested on the board over Wi-Fi: a request sent 1 s after
+connecting is answered, repeated requests are answered, and FUXA (Docker on a NAS, polling
+every 500 ms) reads IN1 (1 pressed, 0 released). Any ESP32 board without `BOARD_ESP32` had
+the same fault.
+
+Before that: English everywhere, stage 3: the comments of `stamplc.cpp` (398, each on its own
 line, so the file keeps its 3184 lines) and the docstrings and comments of `set_pins.py`,
 `set_pins_gui.py` and `list_io.py`. Checked that only comments changed: both versions of
 `stamplc.cpp` with the comments stripped by the compiler (`gcc -fpreprocessed -dD -E`) are
