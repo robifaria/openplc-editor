@@ -223,20 +223,20 @@ socket. A client that connects and sends its request later, as any polling SCADA
 disconnected unanswered, and the next client could be lost too. QModbus and the phone app
 send at once, which is why it went unnoticed. Now, on `ARDUINO_ARCH_ESP32` with
 `MBTCP_WIFI`, the multi-client table (`MAX_SRV_CLIENTS` = 3, `hasClient()` + `available()`)
-is used, as on `BOARD_ESP32`; the same server serves the automatic Ethernet route (not
-tested over Ethernet yet). The ESP32 core 3.3.10 (`NetworkServer`, `NetworkClient`) was
-checked and is not the cause. Tested on the board over Wi-Fi: a request sent 1 s after
-connecting is answered, repeated requests are answered, and FUXA (Docker on a NAS, polling
-every 500 ms) reads IN1 (1 pressed, 0 released). Any ESP32 board without `BOARD_ESP32` had
-the same fault.
+is used, as on `BOARD_ESP32`; the same server serves the automatic Ethernet route. The
+ESP32 core 3.3.10 (`NetworkServer`, `NetworkClient`) was checked and is not the cause.
+Tested on the board over Wi-Fi and over Ethernet (W5500, same fixed address): a request
+sent 1 s after connecting is answered, repeated requests are answered, and FUXA (Docker on
+a NAS, polling every 500 ms) reads IN1 (1 pressed, 0 released). Any ESP32 board without
+`BOARD_ESP32` had the same fault.
 
 Second fix, found with the first one in place: a slot whose peer had closed (EOF) is no
 longer `connected()`, but its socket stayed open until a new client reused the slot, so the
 peer never saw the close. FUXA waits for it when it restarts its connection (after saving its
 project) and hung there. Now, on `ARDUINO_ARCH_ESP32`, every slot that is not `connected()`
 is stopped before the table is served (`stop()` on an empty slot does nothing). Tested on the
-board over Wi-Fi: the close is answered at once (no 5 s wait in the test client), and FUXA
-keeps reading IN1 and RELE1 (coil 0) after saving its project.
+board over Wi-Fi and over Ethernet: the close is answered at once (no 5 s wait in the test
+client), and FUXA keeps reading IN1 and RELE1 (coil 0) after saving its project.
 
 Before that: English everywhere, stage 3: the comments of `stamplc.cpp` (398, each on its own
 line, so the file keeps its 3184 lines) and the docstrings and comments of `set_pins.py`,
